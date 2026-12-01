@@ -12,6 +12,7 @@ mod descriptor;
 mod device;
 mod error;
 mod identity;
+mod session;
 
 pub use configuration::{
     parse_configuration_model, ConfigurationModel, ConfigurationModelError, Endpoint,
@@ -26,6 +27,7 @@ pub use descriptor::{
 pub use device::{DeviceDescriptor, DeviceInfo, DeviceSpeed};
 pub use error::{ErrorKind, UsbError};
 pub use identity::{BackendId, DeviceId};
+pub use session::{SessionPhase, SessionState};
 
 /// Library version information.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
