@@ -337,7 +337,7 @@ mod tests {
     fn rejects_short_device_descriptor() {
         assert!(matches!(
             parse_device_descriptor(&DEVICE[..17]),
-            Err(DescriptorError::InvalidStandardLength { .. })
+            Err(DescriptorError::TruncatedDescriptor { .. })
         ));
     }
 
