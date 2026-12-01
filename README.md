@@ -29,6 +29,7 @@ libnrusb is developed independently in Rust. USB specifications and official ope
 ## Workspace
 
 - `crates/nrusb-core`: backend-independent foundational types.
+- `crates/nrusb-linux`: experimental Linux USBFS discovery and owned device-node handles; no USB transfers yet.
 - `crates/nrusb`: public facade crate.
 
 Additional crates and backends will be introduced as their boundaries are validated during the staged implementation.
