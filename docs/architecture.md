@@ -30,7 +30,7 @@ The core provides a backend-independent session state machine for configuration 
 
 ## Backend boundary
 
-The core must not depend directly on Linux USBFS, Android framework classes, Windows APIs, or Apple IOKit. Backend-specific code owns OS handles and converts native completion/error states into documented core results.
+The core must not depend directly on Linux USBFS, Android framework classes, Windows APIs, or Apple IOKit. Backend-specific code owns OS handles and converts native completion/error states into documented core results. Backend traits are gated on deterministic conformance tests for snapshot/open races, transactional session changes, cleanup, transfer lifetimes, cancellation, and error mapping. See `backend-contract.md` and `backend-conformance.md`.
 
 ## USB correctness
 
