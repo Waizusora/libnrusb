@@ -62,8 +62,7 @@ jobs:
       - name: Prepare CI metadata
         if: always()
         run: |
-          mkdir -p target/ci
-          cargo metadata --format-version 1 > target/ci/cargo-metadata.json
+          cargo metadata --format-version 1 > cargo-metadata.json
 
       - name: Upload Linux build and documentation artifacts
         if: always() && runner.os == 'Linux'
@@ -74,7 +73,7 @@ jobs:
             target/debug/deps/*.rlib
             target/debug/deps/nrusb*
             target/doc/
-            target/ci/cargo-metadata.json
+            cargo-metadata.json
           if-no-files-found: warn
           retention-days: 14
           compression-level: 6
