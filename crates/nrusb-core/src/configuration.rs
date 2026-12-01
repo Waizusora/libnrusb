@@ -1,29 +1,28 @@
-//! Validated configuration, interface alternate-setting, and endpoint model.
+//! Validated USB configuration, interface alternate-setting, and endpoint model.
 //!
-//! The parser preserves unrecognized descriptors as borrowed views. It validates
-//! standard descriptor boundaries and parent/child relationships without
-//! imposing speed-dependent packet-size rules before a backend supplies speed.
+//! Unknown and class-specific descriptors are preserved as borrowed views.
+//! Speed-dependent endpoint constraints are deferred until bus speed is known.
 
 use crate::{
     parse_configuration_descriptor, ConfigurationDescriptor, Descriptor, DescriptorError,
     DescriptorIter, DESCRIPTOR_TYPE_ENDPOINT, DESCRIPTOR_TYPE_INTERFACE,
 };
 
-/// Transfer type encoded in an endpoint's `bmAttributes` field.
+/// Transfer type encoded in the two least-significant bits of bmAttributes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum EndpointTransferType {
-    /// Control transfer endpoint.
+    /// Control transfer.
     Control,
-    /// Isochronous transfer endpoint.
+    /// Isochronous transfer.
     Isochronous,
-    /// Bulk transfer endpoint.
+    /// Bulk transfer.
     Bulk,
-    /// Interrupt transfer endpoint.
+    /// Interrupt transfer.
     Interrupt,
 }
 
 impl EndpointTransferType {
-    /// Decodes the two least-significant bits of `bmAttributes`.
+    /// Decodes the endpoint transfer type from bmAttributes.
     #[must_use]
     pub const fn from_attributes(attributes: u8) -> Self {
         match attributes & 0x03 {
@@ -35,7 +34,7 @@ impl EndpointTransferType {
     }
 }
 
-/// Errors produced while constructing a validated configuration tree.
+/// Errors produced while building a validated configuration hierarchy.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum ConfigurationModelError {
@@ -55,9 +54,9 @@ pub enum ConfigurationModelError {
     InvalidEndpointAddress { address: u8 },
     /// Endpoint number zero is reserved for the default control pipe.
     EndpointZeroInConfiguration,
-    /// The number of endpoint descriptors differs from `bNumEndpoints`.
+    /// Actual endpoint count differs from bNumEndpoints.
     EndpointCountMismatch { expected: u8, actual: usize },
-    /// The number of distinct interface numbers differs from `bNumInterfaces`.
+    /// Distinct interface count differs from bNumInterfaces.
     InterfaceCountMismatch { expected: u8, actual: usize },
 }
 
@@ -70,13 +69,13 @@ impl From<DescriptorError> for ConfigurationModelError {
 /// Decoded standard endpoint descriptor fields.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Endpoint {
-    /// Endpoint address, including the direction bit.
+    /// Endpoint address, including its direction bit.
     pub address: u8,
-    /// Transfer type derived from `bmAttributes`.
+    /// Transfer type derived from bmAttributes.
     pub transfer_type: EndpointTransferType,
-    /// Complete `bmAttributes` byte, preserving synchronization and usage bits.
+    /// Complete bmAttributes byte, preserving synchronization and usage bits.
     pub attributes: u8,
-    /// Raw little-endian `wMaxPacketSize` value.
+    /// Raw little-endian wMaxPacketSize value.
     pub max_packet_size: u16,
     /// Polling interval as encoded by the device.
     pub interval: u8,
@@ -101,22 +100,21 @@ pub struct InterfaceAlternate<'a> {
     pub declared_endpoint_count: u8,
     /// Validated endpoint descriptors belonging to this alternate setting.
     pub endpoints: Vec<Endpoint>,
-    /// Unrecognized and class-specific descriptors associated with this setting.
+    /// Unknown and class-specific descriptors associated with this setting.
     pub extra_descriptors: Vec<Descriptor<'a>>,
 }
 
 /// Validated configuration descriptor hierarchy.
 ///
-/// Alternate settings are kept as a flat sequence to preserve descriptor order.
-/// Interface numbers and alternate-setting numbers are nevertheless validated
-/// for uniqueness, and endpoint collections are attached to their parent.
+/// Alternate settings remain in descriptor order. Each alternate owns its
+/// endpoints, while unknown descriptors remain available to class drivers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigurationModel<'a> {
     /// Decoded standard configuration header.
     pub descriptor: ConfigurationDescriptor,
     /// Interface alternate settings in descriptor order.
     pub alternates: Vec<InterfaceAlternate<'a>>,
-    /// Unrecognized descriptors that occur outside an interface.
+    /// Unknown descriptors occurring outside an interface.
     pub extra_descriptors: Vec<Descriptor<'a>>,
 }
 
@@ -134,10 +132,10 @@ impl ConfigurationModel<'_> {
 
 /// Parses a complete configuration descriptor hierarchy.
 ///
-/// The input may contain bytes after `wTotalLength`; they are ignored. Unknown
-/// descriptors are retained as borrowed views. Speed-specific endpoint packet
-/// size and interval constraints are deliberately deferred until negotiated
-/// device speed and USB revision are known.
+/// Bytes after wTotalLength are ignored. The parser validates interface and
+/// endpoint descriptor lengths, parent relationships, endpoint address bits,
+/// duplicate alternate settings, endpoint counts, and interface counts.
+/// Packet-size and interval rules that depend on USB speed are not guessed.
 pub fn parse_configuration_model(
     bytes: &[u8],
 ) -> Result<ConfigurationModel<'_>, ConfigurationModelError> {
@@ -221,10 +219,9 @@ pub fn parse_configuration_model(
     }
 
     for alternate in &alternates {
-        let interface_descriptor = find_interface_descriptor_count(bytes, total_length, alternate)?;
-        if interface_descriptor != alternate.endpoints.len() {
+        if usize::from(alternate.declared_endpoint_count) != alternate.endpoints.len() {
             return Err(ConfigurationModelError::EndpointCountMismatch {
-                expected: interface_descriptor as u8,
+                expected: alternate.declared_endpoint_count,
                 actual: alternate.endpoints.len(),
             });
         }
@@ -241,32 +238,9 @@ pub fn parse_configuration_model(
     Ok(ConfigurationModel { descriptor, alternates, extra_descriptors })
 }
 
-fn find_interface_descriptor_count(
-    bytes: &[u8],
-    total_length: usize,
-    target: &InterfaceAlternate<'_>,
-) -> Result<usize, ConfigurationModelError> {
-    let mut iter = DescriptorIter::new(&bytes[usize::from(bytes[0])..total_length]);
-    for item in &mut iter {
-        let item = item?;
-        if item.descriptor_type() == DESCRIPTOR_TYPE_INTERFACE {
-            let raw = item.as_bytes();
-            if raw.len() == 9
-                && raw[2] == target.interface_number
-                && raw[3] == target.alternate_setting
-            {
-                return Ok(usize::from(raw[4]));
-            }
-        }
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        parse_configuration_model, ConfigurationModelError, EndpointTransferType,
-    };
+    use super::{parse_configuration_model, ConfigurationModelError, EndpointTransferType};
 
     const CONFIGURATION: [u8; 25] = [
         9, 2, 25, 0, 1, 1, 0, 0x80, 50,
@@ -285,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_multiple_alternate_settings_and_endpoint_addresses_per_setting() {
+    fn accepts_multiple_alternate_settings() {
         let bytes = [
             9, 2, 41, 0, 1, 1, 0, 0x80, 50,
             9, 4, 0, 0, 1, 0xff, 0, 0, 0,
@@ -344,6 +318,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_duplicate_endpoint_address_within_alternate() {
+        let bytes = [
+            9, 2, 32, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 2, 0xff, 0, 0, 0,
+            7, 5, 0x81, 2, 64, 0, 0,
+            7, 5, 0x81, 2, 64, 0, 0,
+        ];
+        assert!(matches!(
+            parse_configuration_model(&bytes),
+            Err(ConfigurationModelError::DuplicateEndpointAddress { .. })
+        ));
+    }
+
+    #[test]
     fn rejects_endpoint_count_mismatch() {
         let bytes = [
             9, 2, 25, 0, 1, 1, 0, 0x80, 50,
@@ -367,12 +355,4 @@ mod tests {
             Err(ConfigurationModelError::InterfaceCountMismatch { .. })
         ));
     }
-}    for alternate in &alternates {
-        if usize::from(alternate.declared_endpoint_count) != alternate.endpoints.len() {
-            return Err(ConfigurationModelError::EndpointCountMismatch {
-                expected: alternate.declared_endpoint_count,
-                actual: alternate.endpoints.len(),
-            });
-        }
-    }
-
+}
