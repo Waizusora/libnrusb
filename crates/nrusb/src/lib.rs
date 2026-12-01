@@ -11,7 +11,7 @@ pub use nrusb_core::{
     parse_configuration_descriptor, parse_configuration_model, parse_device_descriptor, BackendId,
     ConfigurationDescriptor, ConfigurationModel, ConfigurationModelError, Descriptor,
     DescriptorError, DescriptorIter, DeviceDescriptor, DeviceId, DeviceInfo, DeviceSpeed, Endpoint,
-    EndpointTransferType, ErrorKind, InterfaceAlternate, UsbError,
+    EndpointTransferType, ErrorKind, InterfaceAlternate, SessionPhase, SessionState, UsbError,
     CONFIGURATION_DESCRIPTOR_LENGTH, DESCRIPTOR_TYPE_CONFIGURATION, DESCRIPTOR_TYPE_DEVICE,
     DESCRIPTOR_TYPE_ENDPOINT, DESCRIPTOR_TYPE_INTERFACE, DEVICE_DESCRIPTOR_LENGTH,
 };
