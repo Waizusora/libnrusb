@@ -127,10 +127,14 @@ fn native_alternate_setting_failure_preserves_previous_setting() {
 #[test]
 fn native_release_failure_keeps_the_claim_recorded() {
     let model = configuration();
-    let mut backend = FakeBackend::default();
-    backend.set_configuration(&model).unwrap();
-    backend.claim_interface(&model, 0).unwrap();
-    backend.fail_next_native_operation = Some(ErrorKind::Io);
+    let mut state = SessionState::new();
+    state.set_configuration(&model).unwrap();
+    state.claim_interface(&model, 0).unwrap();
+    let mut backend = FakeBackend {
+        state,
+        fail_next_native_operation: Some(ErrorKind::Io),
+        ..FakeBackend::default()
+    };
 
     let error = backend.release_interface(0).unwrap_err();
 
