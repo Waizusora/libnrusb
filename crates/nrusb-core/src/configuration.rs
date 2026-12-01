@@ -97,6 +97,8 @@ pub struct InterfaceAlternate<'a> {
     pub protocol_code: u8,
     /// Interface string descriptor index, or zero.
     pub string_index: u8,
+    /// Endpoint count declared by the interface descriptor.
+    pub declared_endpoint_count: u8,
     /// Validated endpoint descriptors belonging to this alternate setting.
     pub endpoints: Vec<Endpoint>,
     /// Unrecognized and class-specific descriptors associated with this setting.
@@ -175,6 +177,7 @@ pub fn parse_configuration_model(
                     subclass_code: raw[6],
                     protocol_code: raw[7],
                     string_index: raw[8],
+                    declared_endpoint_count: raw[4],
                     endpoints: Vec::new(),
                     extra_descriptors: Vec::new(),
                 });
