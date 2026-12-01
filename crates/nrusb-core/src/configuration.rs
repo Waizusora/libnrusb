@@ -231,7 +231,9 @@ pub fn parse_configuration_model(
             | DESCRIPTOR_TYPE_SUPERSPEED_ENDPOINT_COMPANION
             | DESCRIPTOR_TYPE_SUPERSPEEDPLUS_ISOCHRONOUS_COMPANION => {
                 let Some(parent) = alternates.last_mut() else {
-                    return Err(ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint);
+                    return Err(
+                        ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint,
+                    );
                 };
                 let Some(endpoint) = parent.endpoints.last_mut() else {
                     return Err(ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint);
