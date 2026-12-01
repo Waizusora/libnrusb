@@ -8,6 +8,7 @@ use crate::{
     DescriptorIter, DESCRIPTOR_TYPE_ENDPOINT, DESCRIPTOR_TYPE_INTERFACE,
 };
 
+const DESCRIPTOR_TYPE_CLASS_SPECIFIC_ENDPOINT: u8 = 0x25;
 const DESCRIPTOR_TYPE_SUPERSPEED_ENDPOINT_COMPANION: u8 = 0x30;
 const DESCRIPTOR_TYPE_SUPERSPEEDPLUS_ISOCHRONOUS_COMPANION: u8 = 0x31;
 
@@ -49,8 +50,8 @@ pub enum ConfigurationModelError {
     InvalidEndpointLength { actual: usize },
     /// An endpoint descriptor appeared before any interface descriptor.
     EndpointWithoutInterface,
-    /// A SuperSpeed endpoint companion descriptor appeared without an endpoint.
-    EndpointCompanionWithoutEndpoint,
+    /// An endpoint-associated descriptor appeared without a preceding endpoint.
+    EndpointAssociatedDescriptorWithoutEndpoint,
     /// An interface number and alternate-setting pair was repeated.
     DuplicateAlternateSetting { interface_number: u8, alternate_setting: u8 },
     /// An endpoint address was repeated within one alternate setting.
@@ -226,10 +227,11 @@ pub fn parse_configuration_model(
                     extra_descriptors: Vec::new(),
                 });
             }
-            DESCRIPTOR_TYPE_SUPERSPEED_ENDPOINT_COMPANION
+            DESCRIPTOR_TYPE_CLASS_SPECIFIC_ENDPOINT
+            | DESCRIPTOR_TYPE_SUPERSPEED_ENDPOINT_COMPANION
             | DESCRIPTOR_TYPE_SUPERSPEEDPLUS_ISOCHRONOUS_COMPANION => {
                 let Some(parent) = alternates.last_mut() else {
-                    return Err(ConfigurationModelError::EndpointCompanionWithoutEndpoint);
+                    return Err(ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint);
                 };
                 let Some(endpoint) = parent.endpoints.last_mut() else {
                     return Err(ConfigurationModelError::EndpointCompanionWithoutEndpoint);
@@ -430,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_endpoint_companion_without_endpoint() {
+    fn rejects_endpoint_associated_descriptor_without_endpoint() {
         let bytes = [
             9, 2, 21, 0, 1, 1, 0, 0x80, 50,
             9, 4, 0, 0, 0, 0xff, 0, 0, 0,
