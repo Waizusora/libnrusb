@@ -18,6 +18,12 @@
 - Backends: Linux USBFS, Android USB Host integration, and later other OS APIs.
 - Test infrastructure: deterministic unit tests, fuzzing, backend integration tests, differential comparison, and physical-device validation.
 
+## Descriptor and configuration model
+
+The protocol layer parses the standard device and configuration descriptors with checked bounds. The configuration model preserves descriptor order, interface alternate settings, endpoint relationships, and opaque class-specific descriptors. Structural validation is separated from rules that require negotiated speed or USB revision; those checks must not be guessed from a descriptor buffer alone.
+
+The model is backend-independent and owns its collections while opaque descriptor views borrow the original configuration buffer. Callers must therefore keep the source buffer alive for as long as those views are used.
+
 ## Backend boundary
 
 The core must not depend directly on Linux USBFS, Android framework classes, Windows APIs, or Apple IOKit. Backend-specific code owns OS handles and converts native completion/error states into documented core results.
