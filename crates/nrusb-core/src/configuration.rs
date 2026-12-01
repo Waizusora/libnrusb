@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn rejects_interface_count_mismatch() {
         let bytes = [
-            9, 2, 25, 0, 2, 1, 0, 0x80, 50,
+            9, 2, 18, 0, 2, 1, 0, 0x80, 50,
             9, 4, 0, 0, 0, 0xff, 0, 0, 0,
         ];
         assert!(matches!(
