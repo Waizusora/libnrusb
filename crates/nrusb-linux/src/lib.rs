@@ -183,7 +183,9 @@ impl LinuxDeviceHandle {
 fn next_device_token() -> Result<u64, UsbError> {
     let mut current = NEXT_DEVICE_TOKEN.load(Ordering::Relaxed);
     loop {
-        let next = current.checked_add(1).ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
+        let next = current
+            .checked_add(1)
+            .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
         match NEXT_DEVICE_TOKEN.compare_exchange_weak(
             current,
             next,
