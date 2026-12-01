@@ -1,0 +1,117 @@
+# Backend Conformance Plan
+
+This document defines the evidence required before a backend interface or
+concrete backend is considered conformant. It is a test plan, not a claim that
+any platform backend has already passed these tests.
+
+## Test layers
+
+1. **Core contract tests** use a deterministic fake native transport to test
+   transaction ordering, state changes, and error translation without hardware.
+2. **Platform integration tests** exercise the real OS API, permissions,
+   interface ownership, disconnect behavior, and resource cleanup.
+3. **Hardware tests** validate behavior against physical devices from different
+   USB speeds and transfer classes.
+4. **Stress and fault-injection tests** force failures and races at every
+   acquisition, submission, cancellation, completion, and cleanup boundary.
+
+## Required discovery and open cases
+
+| Case | Expected result |
+|---|---|
+| Enumerate with no devices | Empty collection, not an error |
+| Enumerate multiple devices | Unique identities within the backend's documented scope |
+| Open a snapshot from another backend | Invalid parameter; no native resource acquired |
+| Open after physical removal | NoDevice |
+| Permission revoked before open | AccessDenied |
+| Device disappears during multi-step open | NoDevice and all partial resources released |
+| Open same device while exclusively owned | Busy or the platform's documented access error |
+| Reconnect with identical VID/PID | New observation; old identity/session is not revived |
+
+## Required session and interface cases
+
+| Case | Expected result |
+|---|---|
+| Select a valid configuration | Native success precedes state commit |
+| Native configuration selection fails | Previous state remains unchanged |
+| Claim an interface already owned by this session | Busy; no duplicate local claim |
+| Claim an interface owned by another process | Busy or AccessDenied; no implicit driver detach |
+| Native claim fails | Session claim count remains unchanged |
+| Select an alternate setting not present in the active configuration | InvalidParameter; no native request |
+| Native alternate-setting request fails | Recorded alternate setting remains unchanged |
+| Native release fails | Claim remains recorded and failure is returned |
+| Release an interface not owned by the session | NotFound |
+| Close with claims or transfers outstanding | Defined cleanup sequence; no premature handle close |
+| Disconnect with claims outstanding | Local session invalidated without further device requests |
+
+## Required transfer cases
+
+The transfer API is not implemented yet. Before it is stabilized, tests must
+cover all supported transfer types and at least:
+
+- zero-length and maximum-size requests where permitted by the USB rules;
+- short packets and partial completion;
+- timeout before submission, during transfer, and at completion;
+- cancellation before submission, during transfer, and after completion;
+- disconnect while queued, submitted, and completing;
+- buffer ownership until native completion or safe cancellation reaping;
+- exactly one terminal result when cancellation, timeout, disconnect, and
+  completion race;
+- isochronous per-packet status and actual-length reporting.
+
+## Error mapping requirements
+
+Each backend must have a table mapping native outcomes to `ErrorKind`, with
+tests for every mapping. At minimum, cover:
+
+- device removed or stale handle -> `NoDevice`;
+- missing platform permission -> `AccessDenied`;
+- exclusive resource conflict -> `Busy`;
+- native deadline expiry -> `Timeout`;
+- confirmed cancellation -> `Cancelled`;
+- unsupported OS operation -> `NotSupported`;
+- invalid caller parameters -> `InvalidParameter`;
+- malformed device/protocol data -> `InvalidData`;
+- otherwise unclassified native I/O failure -> `Io` or `Backend`, with a
+  documented distinction.
+
+## Resource-leak and race checks
+
+Fault injection must fail each native acquisition and cleanup step in turn.
+Tests must prove that partial opens do not leak descriptors/handles, failed
+explicit releases do not erase ownership state, and Drop remains safe after
+partial initialization. Race tests must include:
+
+- open racing with disconnect;
+- submit racing with close;
+- cancel racing with completion;
+- timeout racing with disconnect;
+- release racing with disconnect;
+- repeated close and repeated disconnect notifications.
+
+## Platform-specific acceptance
+
+### Linux USBFS
+
+- Run without root and verify permission failures are reported accurately.
+- Verify interface claim conflicts and kernel-driver behavior without silently
+  detaching drivers.
+- Verify disconnect and file-descriptor cleanup under forced I/O errors.
+- Verify supported transfer behavior using USBFS, not a libusb runtime wrapper.
+
+### Android USB Host
+
+- Verify permission request and denial paths through the Android framework.
+- Verify permission is scoped to the selected device and is rechecked on open.
+- Verify device detach invalidates the session and outstanding operations.
+- Verify only framework-supported operations are exposed; unsupported semantics
+  return `NotSupported`.
+
+## Exit criteria
+
+A backend is eligible for experimental integration only when all applicable
+core contract tests pass and platform integration tests have documented results.
+It is eligible for a stable public API only after transfer lifetime, cancellation,
+close, disconnect, and error-mapping tests pass on each supported target.
+Hardware validation is recorded separately and must identify tested devices,
+USB speeds, operating-system versions, and transfer types.
