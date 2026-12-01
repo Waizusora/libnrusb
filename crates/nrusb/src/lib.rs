@@ -7,7 +7,14 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-pub use nrusb_core::{\n    parse_configuration_descriptor, parse_configuration_model, parse_device_descriptor, BackendId,\n    ConfigurationDescriptor, ConfigurationModel, ConfigurationModelError, Descriptor,\n    DescriptorError, DescriptorIter, DeviceDescriptor, DeviceId, DeviceInfo, DeviceSpeed, Endpoint,\n    EndpointTransferType, ErrorKind, InterfaceAlternate, UsbError,\n    CONFIGURATION_DESCRIPTOR_LENGTH, DESCRIPTOR_TYPE_CONFIGURATION, DESCRIPTOR_TYPE_DEVICE,\n    DESCRIPTOR_TYPE_ENDPOINT, DESCRIPTOR_TYPE_INTERFACE, DEVICE_DESCRIPTOR_LENGTH,\n};
+pub use nrusb_core::{
+    parse_configuration_descriptor, parse_configuration_model, parse_device_descriptor, BackendId,
+    ConfigurationDescriptor, ConfigurationModel, ConfigurationModelError, Descriptor,
+    DescriptorError, DescriptorIter, DeviceDescriptor, DeviceId, DeviceInfo, DeviceSpeed, Endpoint,
+    EndpointTransferType, ErrorKind, InterfaceAlternate, UsbError,
+    CONFIGURATION_DESCRIPTOR_LENGTH, DESCRIPTOR_TYPE_CONFIGURATION, DESCRIPTOR_TYPE_DEVICE,
+    DESCRIPTOR_TYPE_ENDPOINT, DESCRIPTOR_TYPE_INTERFACE, DEVICE_DESCRIPTOR_LENGTH,
+};
 
 /// Version of the public `nrusb` crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
