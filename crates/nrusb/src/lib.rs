@@ -24,7 +24,7 @@ pub const CORE_VERSION: &str = nrusb_core::VERSION;
 
 #[cfg(test)]
 mod tests {
-    use super::{BackendId, CORE_VERSION, DeviceId, ErrorKind, UsbError, VERSION};
+    use super::{BackendId, DeviceId, ErrorKind, UsbError, CORE_VERSION, VERSION};
 
     #[test]
     fn facade_and_core_versions_are_available() {
