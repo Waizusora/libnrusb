@@ -9,9 +9,7 @@ use nrusb_core::{
 };
 
 const CONFIGURATION: [u8; 27] = [
-    9, 2, 27, 0, 1, 1, 0, 0x80, 50,
-    9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-    9, 4, 0, 1, 0, 0xff, 0, 0, 0,
+    9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0, 9, 4, 0, 1, 0, 0xff, 0, 0, 0,
 ];
 
 fn configuration() -> ConfigurationModel<'static> {
@@ -34,10 +32,7 @@ impl FakeBackend {
         }
     }
 
-    fn set_configuration(
-        &mut self,
-        model: &ConfigurationModel<'_>,
-    ) -> Result<(), UsbError> {
+    fn set_configuration(&mut self, model: &ConfigurationModel<'_>) -> Result<(), UsbError> {
         let mut candidate = self.state.clone();
         candidate.set_configuration(model)?;
         self.native_operation()?;
