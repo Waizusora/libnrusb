@@ -15,6 +15,14 @@ any platform backend has already passed these tests.
 4. **Stress and fault-injection tests** force failures and races at every
    acquisition, submission, cancellation, completion, and cleanup boundary.
 
+## Stage 6 Linux prototype coverage
+
+The experimental nrusb-linux crate currently tests sysfs metadata decoding,
+backend-scoped snapshots, device-node opening, stale-snapshot rejection after
+re-enumeration, and malformed device-descriptor rejection using temporary
+filesystem fixtures. These tests do not replace integration tests against real
+sysfs, USBFS permissions, physical disconnects, or actual USB devices.
+
 ## Required discovery and open cases
 
 | Case | Expected result |
