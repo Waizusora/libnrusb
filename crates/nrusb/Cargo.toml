@@ -1,0 +1,12 @@
+[package]
+name = "nrusb"
+description = "Native Rust USB library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+nrusb-core = { path = "../nrusb-core", version = "0.1.0" }
