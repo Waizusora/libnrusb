@@ -325,6 +325,15 @@ mod tests {
     }
 
     #[test]
+    fn rejects_nonstandard_configuration_header_length() {
+        let bytes = [10, 2, 10, 0, 1, 1, 0, 0x80, 50, 0];
+        assert!(matches!(
+            parse_configuration_descriptor(&bytes),
+            Err(DescriptorError::InvalidStandardLength { .. })
+        ));
+    }
+
+    #[test]
     fn rejects_configuration_total_length_beyond_input() {
         let bytes = [9, 2, 20, 0, 1, 1, 0, 0x80, 50];
         assert!(matches!(
