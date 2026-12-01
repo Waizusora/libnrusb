@@ -21,19 +21,54 @@ pub const CONFIGURATION_DESCRIPTOR_LENGTH: usize = 9;
 #[non_exhaustive]
 pub enum DescriptorError {
     /// The descriptor stream ended with fewer than two header bytes.
-    TruncatedHeader { offset: usize },
+    TruncatedHeader {
+        /// Byte offset where the incomplete descriptor header begins.
+        offset: usize,
+    },
     /// A descriptor declared a length smaller than its two-byte header.
-    InvalidLength { offset: usize, length: u8 },
+    InvalidLength {
+        /// Byte offset of the descriptor with the invalid length.
+        offset: usize,
+        /// Length value declared by the descriptor.
+        length: u8,
+    },
     /// A descriptor declared more bytes than remain in the input.
-    TruncatedDescriptor { offset: usize, length: usize, remaining: usize },
+    TruncatedDescriptor {
+        /// Byte offset where the incomplete descriptor begins.
+        offset: usize,
+        /// Descriptor length declared by its header.
+        length: usize,
+        /// Number of bytes remaining in the input.
+        remaining: usize,
+    },
     /// The first descriptor was not the expected descriptor type.
-    UnexpectedType { expected: u8, actual: u8 },
+    UnexpectedType {
+        /// Descriptor type expected by the parser.
+        expected: u8,
+        /// Descriptor type found in the input.
+        actual: u8,
+    },
     /// A standard descriptor did not have its required exact/minimum length.
-    InvalidStandardLength { expected: usize, actual: usize },
+    InvalidStandardLength {
+        /// Standard descriptor length required by the USB specification.
+        expected: usize,
+        /// Actual input or descriptor length.
+        actual: usize,
+    },
     /// The configuration's total length is smaller than its header length.
-    InvalidTotalLength { header_length: usize, total_length: usize },
+    InvalidTotalLength {
+        /// Length of the standard configuration descriptor header.
+        header_length: usize,
+        /// Total length declared by wTotalLength.
+        total_length: usize,
+    },
     /// The configuration's total length exceeds the supplied byte slice.
-    TruncatedConfiguration { total_length: usize, available: usize },
+    TruncatedConfiguration {
+        /// Total configuration length declared by wTotalLength.
+        total_length: usize,
+        /// Number of configuration bytes supplied by the caller.
+        available: usize,
+    },
 }
 
 /// One descriptor borrowed directly from the original descriptor byte stream.
