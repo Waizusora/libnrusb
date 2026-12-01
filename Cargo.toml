@@ -7,6 +7,7 @@ members = [
 ]
 default-members = [
     "crates/nrusb-core",
+    "crates/nrusb-linux",
     "crates/nrusb",
 ]
 
