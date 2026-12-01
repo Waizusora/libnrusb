@@ -55,10 +55,7 @@ impl LinuxUsbfsBackend {
     /// This is useful for isolated tests and controlled Linux environments.
     /// Production callers should normally use new.
     #[must_use]
-    pub fn with_roots(
-        sysfs_root: impl Into<PathBuf>,
-        device_root: impl Into<PathBuf>,
-    ) -> Self {
+    pub fn with_roots(sysfs_root: impl Into<PathBuf>, device_root: impl Into<PathBuf>) -> Self {
         Self {
             sysfs_root: sysfs_root.into(),
             device_root: device_root.into(),
@@ -252,10 +249,8 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let root = std::env::temp_dir().join(format!(
-                "nrusb-linux-test-{}-{id}",
-                std::process::id()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("nrusb-linux-test-{}-{id}", std::process::id()));
             let sysfs = root.join("sysfs");
             let dev = root.join("dev");
             let device_sysfs = sysfs.join("1-1");
