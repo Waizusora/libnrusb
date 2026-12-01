@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn associates_superspeed_companion_with_its_endpoint() {
         let bytes = [
-            9, 2, 35, 0, 1, 1, 0, 0x80, 50,
+            9, 2, 31, 0, 1, 1, 0, 0x80, 50,
             9, 4, 0, 0, 1, 0xff, 0, 0, 0,
             7, 5, 0x81, 2, 0, 4, 0,
             6, 0x30, 0, 0, 0, 0,
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn rejects_endpoint_companion_without_endpoint() {
         let bytes = [
-            9, 2, 24, 0, 1, 1, 0, 0x80, 50,
+            9, 2, 21, 0, 1, 1, 0, 0x80, 50,
             9, 4, 0, 0, 0, 0xff, 0, 0, 0,
             3, 0x30, 0,
         ];
