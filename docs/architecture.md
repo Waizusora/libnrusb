@@ -24,6 +24,10 @@ The protocol layer parses the standard device and configuration descriptors with
 
 The model is backend-independent and owns its collections while opaque descriptor views borrow the original configuration buffer. Callers must therefore keep the source buffer alive for as long as those views are used.
 
+## Device session state
+
+The core provides a backend-independent session state machine for configuration selection, interface claims, alternate settings, orderly close, and disconnect invalidation. It records transitions only; it does not issue control requests or acquire operating-system resources. A backend performs the native operation first and commits the corresponding state transition only after success. Exclusive mutable access serializes transitions in the basic model; shared or asynchronous backends must provide synchronization and terminal-completion rules.
+
 ## Backend boundary
 
 The core must not depend directly on Linux USBFS, Android framework classes, Windows APIs, or Apple IOKit. Backend-specific code owns OS handles and converts native completion/error states into documented core results.
