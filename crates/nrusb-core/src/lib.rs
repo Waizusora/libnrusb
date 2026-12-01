@@ -1,11 +1,19 @@
 //! Backend-independent foundations for libnrusb.
 //!
-//! This crate intentionally starts with a minimal surface. USB protocol types,
-//! backend contracts, and resource lifecycle APIs will be added in reviewed
-//! stages rather than exposing an unstable speculative API.
+//! This crate contains portable USB metadata and error types. Operating-system
+//! backends and protocol parsers are added in later stages after their contracts
+//! have been specified and tested.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+mod device;
+mod error;
+mod identity;
+
+pub use device::{DeviceDescriptor, DeviceInfo, DeviceSpeed};
+pub use error::{ErrorKind, UsbError};
+pub use identity::{BackendId, DeviceId};
 
 /// Library version information.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
