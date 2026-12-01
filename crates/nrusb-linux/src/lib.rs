@@ -95,11 +95,7 @@ impl LinuxUsbfsBackend {
             };
 
             let speed = read_speed(&sysfs_device.join("speed"));
-            let token = NEXT_DEVICE_TOKEN
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                    value.checked_add(1)
-                })
-                .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+            let token = next_device_token()?;
 
             let id = DeviceId::new(LINUX_USBFS_BACKEND_ID, u128::from(token));
             let info = DeviceInfo {
@@ -181,6 +177,22 @@ impl LinuxDeviceHandle {
     /// does not guarantee that the physical USB device remains connected.
     pub fn metadata(&self) -> io::Result<fs::Metadata> {
         self._file.metadata()
+    }
+}
+
+fn next_device_token() -> Result<u64, UsbError> {
+    let mut current = NEXT_DEVICE_TOKEN.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
+        match NEXT_DEVICE_TOKEN.compare_exchange_weak(
+            current,
+            next,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return Ok(current),
+            Err(observed) => current = observed,
+        }
     }
 }
 
