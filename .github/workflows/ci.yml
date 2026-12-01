@@ -113,6 +113,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: nrusb-cross-check-${{ matrix.target }}-${{ github.sha }}
-          path: Cargo.lock
+          path: |
+            Cargo.lock
+            target/${{ matrix.target }}/debug/deps/*.rmeta
           if-no-files-found: warn
           retention-days: 14
