@@ -66,6 +66,19 @@ cross-platform API.
 - Disconnect invalidates the session. The backend must not issue further
   device requests against a disconnected handle.
 
+## Linux USBFS prototype boundary
+
+The current experimental Linux crate discovers devices through USB sysfs and
+opens the corresponding device node under /dev/bus/usb. Enumeration snapshots
+are scoped to the most recent successful enumeration of that backend instance.
+The opened file descriptor is owned by a non-cloneable handle and is closed by
+RAII when that handle is dropped.
+
+This prototype does not yet issue USBFS ioctls, select configurations, claim
+interfaces, detach kernel drivers, or submit transfers. Opening a device node
+is not proof that every operation is permitted or supported. The backend is
+not yet integrated into the stable public facade.
+
 ## Error translation
 
 Backends map native errors to `ErrorKind`. The mapping must preserve the
