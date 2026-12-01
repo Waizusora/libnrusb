@@ -8,5 +8,5 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 nrusb-core = { path = "../nrusb-core", version = "0.1.0" }
