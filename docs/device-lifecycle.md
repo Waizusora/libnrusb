@@ -25,6 +25,19 @@ The intended public ownership hierarchy is:
 The exact Rust types and whether shared ownership is needed will be selected
 after backend prototypes. No raw native handle is exposed as a portable API.
 
+## Session state transitions
+
+The core session state model distinguishes `Open`, `Closing`, `Closed`, and `Disconnected`.
+
+- Configuration changes are permitted only while open and with no claimed interfaces.
+- Claiming an interface requires an active matching configuration and starts at alternate setting zero.
+- Alternate-setting changes require an existing alternate and an interface claim owned by the session.
+- Configuration changes and orderly close are rejected while interfaces remain claimed.
+- Orderly close has separate begin and finish transitions so a backend can stop submissions, resolve in-flight work, and release native resources between them.
+- Disconnect invalidates the configuration and local interface-claim records without attempting further native release operations.
+
+`SessionState` is bookkeeping, not a native handle. Backends must perform the native operation before committing a transition. The basic state object uses exclusive mutable access; a backend exposing concurrent operations must serialize mutations and define how completion, cancellation, close, and disconnect races are resolved.
+
 ## Close and release
 
 Closing a session must stop accepting new operations. The backend must then
