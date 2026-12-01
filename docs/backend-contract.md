@@ -31,6 +31,37 @@ cross-platform API.
 5. **Events** — report disconnect and hotplug events without treating a stale
    `DeviceInfo` snapshot as proof of continued presence.
 
+## Snapshot and open semantics
+
+- Enumeration produces observations, not reservations or persistent handles.
+- `DeviceId` is meaningful only for the backend instance and discovery epoch
+  documented by that backend. It is not a VID/PID key and must not be reused
+  across a disconnect/reconnect boundary.
+- `open` must validate that the snapshot belongs to the receiving backend.
+  A foreign-backend identity is an invalid argument; a formerly valid identity
+  whose device vanished resolves to `NoDevice`.
+- Open must acquire all required native resources transactionally. If any
+  acquisition step fails, resources acquired earlier in that attempt must be
+  released before returning the error.
+- A successful open returns one owned session. Cloning a snapshot must never
+  duplicate a native handle or interface claim.
+
+## Session and interface transaction semantics
+
+- A backend performs the native operation first and updates `SessionState`
+  only after the OS confirms success.
+- A failed configuration, claim, alternate-setting, or release operation must
+  leave the corresponding recorded state unchanged.
+- A claim is owned by exactly one session. A release from another session must
+  not affect it.
+- The backend must not silently detach a kernel driver, bypass Android USB Host
+  permission, or claim an interface on behalf of another process.
+- Orderly close stops new submissions, resolves or cancels in-flight transfers,
+  releases claims, then closes the native handle. Any failed explicit cleanup
+  must remain observable; Drop is only a best-effort fallback.
+- Disconnect invalidates the session. The backend must not issue further
+  device requests against a disconnected handle.
+
 ## Error translation
 
 Backends map native errors to `ErrorKind`. The mapping must preserve the
@@ -39,7 +70,8 @@ cancellation, unsupported operation, invalid parameters, malformed data, and
 I/O failure.
 
 Native error codes may be retained as diagnostic detail in backend-specific
-tracing, but must not define portable control flow in the public API.
+tracing, but must not define portable control flow in the public API. Error
+mapping must be deterministic and covered by backend-specific tests.
 
 ## Concurrency and cancellation
 
@@ -49,8 +81,10 @@ cancellation request is not itself proof that the native transfer has stopped.
 Buffers and transfer state remain owned until the backend confirms completion
 or safely reaps the operation.
 
-Disconnect, cancellation, timeout, and completion may race. The core must
-deliver at most one terminal outcome for each submitted transfer.
+Disconnect, cancellation, timeout, close, and completion may race. Each
+submitted transfer must produce exactly one terminal result. A backend must
+serialize session state transitions and document which operation wins when
+terminal events race.
 
 ## Platform constraints
 
@@ -70,3 +104,8 @@ A backend trait may be stabilized only after:
 - transfer buffer lifetime and cancellation semantics are specified;
 - backend errors have tested mappings to `ErrorKind`;
 - the same core contract can be implemented without platform-specific types.
+
+The conformance scenarios and required evidence are tracked in
+[`backend-conformance.md`](backend-conformance.md). Until that gate is met,
+backend-facing interfaces remain experimental and must not be presented as a
+stable public API.
