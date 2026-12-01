@@ -172,7 +172,9 @@ pub fn parse_device_descriptor(bytes: &[u8]) -> Result<crate::DeviceDescriptor, 
             actual: descriptor.descriptor_type(),
         });
     }
-    if descriptor.length() as usize != DEVICE_DESCRIPTOR_LENGTH || bytes.len() != DEVICE_DESCRIPTOR_LENGTH {
+    if usize::from(descriptor.length()) != DEVICE_DESCRIPTOR_LENGTH
+        || bytes.len() != DEVICE_DESCRIPTOR_LENGTH
+    {
         return Err(DescriptorError::InvalidStandardLength {
             expected: DEVICE_DESCRIPTOR_LENGTH,
             actual: bytes.len(),
