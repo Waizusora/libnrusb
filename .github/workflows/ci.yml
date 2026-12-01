@@ -118,3 +118,27 @@ jobs:
             target/${{ matrix.target }}/debug/deps/*.rmeta
           if-no-files-found: warn
           retention-days: 14
+
+  msrv:
+    name: Minimum supported Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source ref
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Install Rust 1.85
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: msrv-1.85
+
+      - name: Check declared MSRV
+        run: cargo check --workspace --all-targets
+
+      - name: Test declared MSRV
+        run: cargo test --workspace --all-targets
