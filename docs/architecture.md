@@ -15,7 +15,7 @@
 - Public facade: ergonomic Rust API and stable user-facing types.
 - Core: device identity, descriptors' common model, errors, and backend traits.
 - Protocol modules: descriptor decoding and transfer representation.
-- Backends: Linux USBFS, Android USB Host integration, and later other OS APIs.
+- Backends: experimental Linux USBFS discovery/open prototype, Android USB Host integration, and later other OS APIs.
 - Test infrastructure: deterministic unit tests, fuzzing, backend integration tests, differential comparison, and physical-device validation.
 
 ## Descriptor and configuration model
