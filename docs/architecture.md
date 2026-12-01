@@ -1,0 +1,31 @@
+# Architecture
+
+## Principles
+
+1. Keep USB protocol and device-model logic independent from operating-system APIs.
+2. Put privileged or unsafe operating-system interactions behind narrow backend interfaces.
+3. Make resource ownership explicit: contexts, devices, handles, claimed interfaces, and in-flight transfers must have documented lifetimes.
+4. Keep synchronous and asynchronous transfer semantics consistent.
+5. Treat disconnect, cancellation, timeout, short transfer, and partial isochronous completion as explicit outcomes.
+6. Parse untrusted descriptors with checked bounds and lengths; never assume descriptor data is well-formed.
+7. Do not claim cross-platform support until each backend passes its own tests.
+
+## Planned layers
+
+- Public facade: ergonomic Rust API and stable user-facing types.
+- Core: device identity, descriptors' common model, errors, and backend traits.
+- Protocol modules: descriptor decoding and transfer representation.
+- Backends: Linux USBFS, Android USB Host integration, and later other OS APIs.
+- Test infrastructure: deterministic unit tests, fuzzing, backend integration tests, differential comparison, and physical-device validation.
+
+## Backend boundary
+
+The core must not depend directly on Linux USBFS, Android framework classes, Windows APIs, or Apple IOKit. Backend-specific code owns OS handles and converts native completion/error states into documented core results.
+
+## USB correctness
+
+USB specifications are normative. libusb can be used as an independently executed behavioral oracle for selected tests. Its implementation source is not a source of code or design text to translate mechanically.
+
+## Safety review
+
+Every unsafe block must have a local safety justification. Raw descriptor buffers and transfer buffers must be bounds-checked. Cancellation and device disconnect races require explicit tests before asynchronous APIs are stabilized.
