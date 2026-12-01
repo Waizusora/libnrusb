@@ -58,6 +58,8 @@ pub enum ConfigurationModelError {
     EndpointCountMismatch { expected: u8, actual: usize },
     /// Distinct interface count differs from bNumInterfaces.
     InterfaceCountMismatch { expected: u8, actual: usize },
+    /// An interface does not provide its mandatory alternate setting zero.
+    MissingDefaultAlternateSetting { interface_number: u8 },
 }
 
 impl From<DescriptorError> for ConfigurationModelError {
@@ -227,6 +229,16 @@ pub fn parse_configuration_model(
         }
     }
 
+    for (number, present) in seen_interfaces.iter().enumerate() {
+        if *present && !alternates.iter().any(|alternate| {
+            usize::from(alternate.interface_number) == number && alternate.alternate_setting == 0
+        }) {
+            return Err(ConfigurationModelError::MissingDefaultAlternateSetting {
+                interface_number: number as u8,
+            });
+        }
+    }
+
     let actual_interfaces = seen_interfaces.into_iter().filter(|present| *present).count();
     if actual_interfaces != usize::from(descriptor.num_interfaces) {
         return Err(ConfigurationModelError::InterfaceCountMismatch {
@@ -329,6 +341,31 @@ mod tests {
             parse_configuration_model(&bytes),
             Err(ConfigurationModelError::DuplicateEndpointAddress { .. })
         ));
+    }
+
+    #[test]
+    fn preserves_class_specific_descriptors() {
+        let bytes = [
+            9, 2, 28, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
+            3, 0x24, 0xaa,
+            7, 5, 0x81, 2, 64, 0, 0,
+        ];
+        let model = parse_configuration_model(&bytes).unwrap();
+        assert_eq!(model.alternates[0].extra_descriptors.len(), 1);
+        assert_eq!(model.alternates[0].extra_descriptors[0].as_bytes(), &[3, 0x24, 0xaa]);
+    }
+
+    #[test]
+    fn rejects_missing_default_alternate_setting() {
+        let bytes = [
+            9, 2, 18, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 1, 0, 0xff, 0, 0, 0,
+        ];
+        assert_eq!(
+            parse_configuration_model(&bytes),
+            Err(ConfigurationModelError::MissingDefaultAlternateSetting { interface_number: 0 })
+        );
     }
 
     #[test]
