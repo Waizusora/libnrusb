@@ -248,7 +248,11 @@ pub fn parse_configuration_model(
                         value: max_packet_size,
                     });
                 }
-                if parent.endpoints.iter().any(|endpoint| endpoint.address == address) {
+                if parent
+                    .endpoints
+                    .iter()
+                    .any(|endpoint| endpoint.address == address)
+                {
                     return Err(ConfigurationModelError::DuplicateEndpointAddress { address });
                 }
                 parent.endpoints.push(Endpoint {
@@ -295,16 +299,22 @@ pub fn parse_configuration_model(
     }
 
     for (number, present) in seen_interfaces.iter().enumerate() {
-        if *present && !alternates.iter().any(|alternate| {
-            usize::from(alternate.interface_number) == number && alternate.alternate_setting == 0
-        }) {
+        if *present
+            && !alternates.iter().any(|alternate| {
+                usize::from(alternate.interface_number) == number
+                    && alternate.alternate_setting == 0
+            })
+        {
             return Err(ConfigurationModelError::MissingDefaultAlternateSetting {
                 interface_number: number as u8,
             });
         }
     }
 
-    let actual_interfaces = seen_interfaces.into_iter().filter(|present| *present).count();
+    let actual_interfaces = seen_interfaces
+        .into_iter()
+        .filter(|present| *present)
+        .count();
     if actual_interfaces != usize::from(descriptor.num_interfaces) {
         return Err(ConfigurationModelError::InterfaceCountMismatch {
             expected: descriptor.num_interfaces,
@@ -312,7 +322,11 @@ pub fn parse_configuration_model(
         });
     }
 
-    Ok(ConfigurationModel { descriptor, alternates, extra_descriptors })
+    Ok(ConfigurationModel {
+        descriptor,
+        alternates,
+        extra_descriptors,
+    })
 }
 
 #[cfg(test)]
@@ -320,9 +334,7 @@ mod tests {
     use super::{parse_configuration_model, ConfigurationModelError, EndpointTransferType};
 
     const CONFIGURATION: [u8; 25] = [
-        9, 2, 25, 0, 1, 1, 0, 0x80, 50,
-        9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-        7, 5, 0x81, 2, 64, 0, 0,
+        9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
     ];
 
     #[test]
@@ -331,18 +343,18 @@ mod tests {
         assert_eq!(model.interface_count(), 1);
         assert_eq!(model.alternates.len(), 1);
         assert_eq!(model.alternates[0].endpoints[0].address, 0x81);
-        assert_eq!(model.alternates[0].endpoints[0].transfer_type, EndpointTransferType::Bulk);
+        assert_eq!(
+            model.alternates[0].endpoints[0].transfer_type,
+            EndpointTransferType::Bulk
+        );
         assert_eq!(model.alternates[0].endpoints[0].max_packet_size, 64);
     }
 
     #[test]
     fn accepts_multiple_alternate_settings() {
         let bytes = [
-            9, 2, 41, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 64, 0, 0,
-            9, 4, 0, 1, 1, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 64, 0, 0,
+            9, 2, 41, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
+            9, 4, 0, 1, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
         ];
         let model = parse_configuration_model(&bytes).unwrap();
         assert_eq!(model.alternates.len(), 2);
@@ -362,9 +374,8 @@ mod tests {
     #[test]
     fn rejects_duplicate_alternate_setting() {
         let bytes = [
-            9, 2, 27, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-            9, 4, 0, 0, 0, 0xff, 0, 0, 0,
+            9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0, 9, 4, 0, 0, 0, 0xff, 0,
+            0, 0,
         ];
         assert!(matches!(
             parse_configuration_model(&bytes),
@@ -375,18 +386,14 @@ mod tests {
     #[test]
     fn rejects_endpoint_zero_and_reserved_address_bits() {
         let endpoint_zero = [
-            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            7, 5, 0x80, 2, 64, 0, 0,
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x80, 2, 64, 0, 0,
         ];
         assert_eq!(
             parse_configuration_model(&endpoint_zero),
             Err(ConfigurationModelError::EndpointZeroInConfiguration)
         );
         let reserved = [
-            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            7, 5, 0x91, 2, 64, 0, 0,
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x91, 2, 64, 0, 0,
         ];
         assert!(matches!(
             parse_configuration_model(&reserved),
@@ -397,18 +404,15 @@ mod tests {
     #[test]
     fn rejects_zero_payload_and_reserved_packet_size_bits() {
         let zero_payload = [
-            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 0, 0, 0,
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 0, 0, 0,
         ];
         assert!(matches!(
             parse_configuration_model(&zero_payload),
             Err(ConfigurationModelError::InvalidMaxPacketSize { .. })
         ));
         let reserved = [
-            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 64, 0xe0, 0,
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0xe0,
+            0,
         ];
         assert!(matches!(
             parse_configuration_model(&reserved),
@@ -419,9 +423,7 @@ mod tests {
     #[test]
     fn rejects_duplicate_endpoint_address_within_alternate() {
         let bytes = [
-            9, 2, 32, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 2, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 64, 0, 0,
+            9, 2, 32, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
             7, 5, 0x81, 2, 64, 0, 0,
         ];
         assert!(matches!(
@@ -433,47 +435,46 @@ mod tests {
     #[test]
     fn preserves_class_specific_descriptors() {
         let bytes = [
-            9, 2, 28, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            3, 0x24, 0xaa,
-            7, 5, 0x81, 2, 64, 0, 0,
+            9, 2, 28, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 3, 0x24, 0xaa, 7, 5,
+            0x81, 2, 64, 0, 0,
         ];
         let model = parse_configuration_model(&bytes).unwrap();
         assert_eq!(model.alternates[0].extra_descriptors.len(), 1);
-        assert_eq!(model.alternates[0].extra_descriptors[0].as_bytes(), &[3, 0x24, 0xaa]);
+        assert_eq!(
+            model.alternates[0].extra_descriptors[0].as_bytes(),
+            &[3, 0x24, 0xaa]
+        );
     }
 
     #[test]
     fn rejects_missing_default_alternate_setting() {
-        let bytes = [
-            9, 2, 18, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 1, 0, 0xff, 0, 0, 0,
-        ];
+        let bytes = [9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 1, 0, 0xff, 0, 0, 0];
         assert_eq!(
             parse_configuration_model(&bytes),
-            Err(ConfigurationModelError::MissingDefaultAlternateSetting { interface_number: 0 })
+            Err(ConfigurationModelError::MissingDefaultAlternateSetting {
+                interface_number: 0
+            })
         );
     }
 
     #[test]
     fn associates_superspeed_companion_with_its_endpoint() {
         let bytes = [
-            9, 2, 31, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 0, 4, 0,
+            9, 2, 31, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 0, 4, 0,
             6, 0x30, 0, 0, 0, 0,
         ];
         let model = parse_configuration_model(&bytes).unwrap();
         assert_eq!(model.alternates[0].endpoints[0].extra_descriptors.len(), 1);
-        assert_eq!(model.alternates[0].endpoints[0].extra_descriptors[0].descriptor_type(), 0x30);
+        assert_eq!(
+            model.alternates[0].endpoints[0].extra_descriptors[0].descriptor_type(),
+            0x30
+        );
     }
 
     #[test]
     fn rejects_endpoint_associated_descriptor_without_endpoint() {
         let bytes = [
-            9, 2, 21, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-            3, 0x30, 0,
+            9, 2, 21, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0, 3, 0x30, 0,
         ];
         assert_eq!(
             parse_configuration_model(&bytes),
@@ -484,9 +485,7 @@ mod tests {
     #[test]
     fn rejects_endpoint_count_mismatch() {
         let bytes = [
-            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 2, 0xff, 0, 0, 0,
-            7, 5, 0x81, 2, 64, 0, 0,
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 2, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
         ];
         assert!(matches!(
             parse_configuration_model(&bytes),
@@ -496,10 +495,7 @@ mod tests {
 
     #[test]
     fn rejects_interface_count_mismatch() {
-        let bytes = [
-            9, 2, 18, 0, 2, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-        ];
+        let bytes = [9, 2, 18, 0, 2, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0];
         assert!(matches!(
             parse_configuration_model(&bytes),
             Err(ConfigurationModelError::InterfaceCountMismatch { .. })
