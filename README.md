@@ -51,3 +51,7 @@ For cross-target checks, install the target first with `rustup target add`.
 MIT. See [LICENSE](LICENSE).
 
 Copyright (c) 2026 Libnrusb Contributor.
+
+
+Inspired by uutils.
+Due to the potential complexity of the implementation, AI is used.
