@@ -45,29 +45,62 @@ pub enum ConfigurationModelError {
     /// The underlying descriptor stream or configuration header is malformed.
     Descriptor(DescriptorError),
     /// An interface descriptor does not have its standard nine-byte length.
-    InvalidInterfaceLength { actual: usize },
+    InvalidInterfaceLength {
+        /// Actual byte length of the malformed interface descriptor.
+        actual: usize,
+    },
     /// An endpoint descriptor does not have its standard seven-byte length.
-    InvalidEndpointLength { actual: usize },
+    InvalidEndpointLength {
+        /// Actual byte length of the malformed endpoint descriptor.
+        actual: usize,
+    },
     /// An endpoint descriptor appeared before any interface descriptor.
     EndpointWithoutInterface,
     /// An endpoint-associated descriptor appeared without a preceding endpoint.
     EndpointAssociatedDescriptorWithoutEndpoint,
     /// An interface number and alternate-setting pair was repeated.
-    DuplicateAlternateSetting { interface_number: u8, alternate_setting: u8 },
+    DuplicateAlternateSetting {
+        /// Interface number containing the duplicate alternate setting.
+        interface_number: u8,
+        /// Alternate-setting number that appeared more than once.
+        alternate_setting: u8,
+    },
     /// An endpoint address was repeated within one alternate setting.
-    DuplicateEndpointAddress { address: u8 },
+    DuplicateEndpointAddress {
+        /// Endpoint address repeated within the same alternate setting.
+        address: u8,
+    },
     /// Reserved bits in the endpoint address were set.
-    InvalidEndpointAddress { address: u8 },
+    InvalidEndpointAddress {
+        /// Endpoint address containing reserved bits.
+        address: u8,
+    },
     /// The endpoint packet-size field has zero payload or reserved high bits set.
-    InvalidMaxPacketSize { value: u16 },
+    InvalidMaxPacketSize {
+        /// Raw little-endian wMaxPacketSize value that failed validation.
+        value: u16,
+    },
     /// Endpoint number zero is reserved for the default control pipe.
     EndpointZeroInConfiguration,
     /// Actual endpoint count differs from bNumEndpoints.
-    EndpointCountMismatch { expected: u8, actual: usize },
+    EndpointCountMismatch {
+        /// Endpoint count declared by the interface descriptor.
+        expected: u8,
+        /// Number of endpoint descriptors actually parsed.
+        actual: usize,
+    },
     /// Distinct interface count differs from bNumInterfaces.
-    InterfaceCountMismatch { expected: u8, actual: usize },
+    InterfaceCountMismatch {
+        /// Interface count declared by the configuration descriptor.
+        expected: u8,
+        /// Number of distinct interface numbers actually parsed.
+        actual: usize,
+    },
     /// An interface does not provide its mandatory alternate setting zero.
-    MissingDefaultAlternateSetting { interface_number: u8 },
+    MissingDefaultAlternateSetting {
+        /// Interface number without alternate setting zero.
+        interface_number: u8,
+    },
 }
 
 impl From<DescriptorError> for ConfigurationModelError {
