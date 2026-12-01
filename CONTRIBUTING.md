@@ -9,4 +9,4 @@ Contributions must preserve the project's independent implementation.
 - Document every unsafe block with a precise safety rationale.
 - Do not claim a backend or transfer mode is supported without tests on that backend; hardware validation is required for release claims.
 
-By submitting a contribution, you agree that it is provided under the repository's MIT License. Copyright notices use **Libnrusb Contributor**.
+By submitting a contribution, you agree that it is provided under the repository's MIT License.
