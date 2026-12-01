@@ -77,8 +77,10 @@ impl FakeBackend {
 #[test]
 fn native_configuration_failure_does_not_commit_session_state() {
     let model = configuration();
-    let mut backend = FakeBackend::default();
-    backend.fail_next_native_operation = Some(ErrorKind::AccessDenied);
+    let mut backend = FakeBackend {
+        fail_next_native_operation: Some(ErrorKind::AccessDenied),
+        ..FakeBackend::default()
+    };
 
     let error = backend.set_configuration(&model).unwrap_err();
 
@@ -90,9 +92,13 @@ fn native_configuration_failure_does_not_commit_session_state() {
 #[test]
 fn native_claim_failure_does_not_record_an_interface_claim() {
     let model = configuration();
-    let mut backend = FakeBackend::default();
-    backend.set_configuration(&model).unwrap();
-    backend.fail_next_native_operation = Some(ErrorKind::Busy);
+    let mut state = SessionState::new();
+    state.set_configuration(&model).unwrap();
+    let mut backend = FakeBackend {
+        state,
+        fail_next_native_operation: Some(ErrorKind::Busy),
+        ..FakeBackend::default()
+    };
 
     let error = backend.claim_interface(&model, 0).unwrap_err();
 
@@ -103,10 +109,14 @@ fn native_claim_failure_does_not_record_an_interface_claim() {
 #[test]
 fn native_alternate_setting_failure_preserves_previous_setting() {
     let model = configuration();
-    let mut backend = FakeBackend::default();
-    backend.set_configuration(&model).unwrap();
-    backend.claim_interface(&model, 0).unwrap();
-    backend.fail_next_native_operation = Some(ErrorKind::Io);
+    let mut state = SessionState::new();
+    state.set_configuration(&model).unwrap();
+    state.claim_interface(&model, 0).unwrap();
+    let mut backend = FakeBackend {
+        state,
+        fail_next_native_operation: Some(ErrorKind::Io),
+        ..FakeBackend::default()
+    };
 
     let error = backend.set_alternate_setting(&model, 0, 1).unwrap_err();
 
