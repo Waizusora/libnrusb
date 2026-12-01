@@ -73,7 +73,11 @@ mod tests {
             protocol_code: 0,
             num_configurations: 1,
         };
-        let info = DeviceInfo { id, descriptor, speed: DeviceSpeed::High };
+        let info = DeviceInfo {
+            id,
+            descriptor,
+            speed: DeviceSpeed::High,
+        };
         assert_eq!(info.id, id);
         assert_eq!(info.descriptor.vendor_id, 0x1234);
         assert_eq!(info.speed, DeviceSpeed::High);
