@@ -48,10 +48,14 @@ cross-platform API.
 
 ## Session and interface transaction semantics
 
-- A backend performs the native operation first and updates `SessionState`
-  only after the OS confirms success.
+- A backend validates a transition against a cloned candidate `SessionState`
+  before issuing the native operation. This prevents invalid local requests
+  from reaching the device while keeping the committed state untouched.
+- After the native operation succeeds, the backend replaces the committed
+  state with the candidate. It must never commit before native success.
 - A failed configuration, claim, alternate-setting, or release operation must
-  leave the corresponding recorded state unchanged.
+  leave the corresponding recorded state unchanged. The test-only fake backend
+  in `crates/nrusb-core/tests/backend_contract.rs` exercises this ordering.
 - A claim is owned by exactly one session. A release from another session must
   not affect it.
 - The backend must not silently detach a kernel driver, bypass Android USB Host
