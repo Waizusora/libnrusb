@@ -14,6 +14,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   quality:
     name: Quality (${{ matrix.os }})
@@ -23,19 +26,58 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout source ref
+        uses: actions/checkout@v6
+        with:
+          # Resolve the branch/PR ref explicitly rather than asking checkout
+          # to fetch an event SHA that may not be advertised by the remote.
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: quality-${{ runner.os }}
+
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Clippy
+
+      - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --workspace
-      - name: Build
-        run: cargo build --workspace
+
+      - name: Run tests
+        run: cargo test --workspace --all-targets
+
+      - name: Build workspace
+        run: cargo build --workspace --all-targets
+
+      - name: Build API documentation
+        run: cargo doc --workspace --no-deps
+
+      - name: Prepare CI metadata
+        if: always()
+        run: |
+          mkdir -p target/ci
+          cargo metadata --format-version 1 > target/ci/cargo-metadata.json
+
+      - name: Upload Linux build and documentation artifacts
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nrusb-ci-linux-${{ github.sha }}
+          path: |
+            target/debug/deps/*.rlib
+            target/debug/deps/nrusb*
+            target/doc/
+            target/ci/cargo-metadata.json
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6
 
   cross-check:
     name: Cross-check (${{ matrix.target }})
@@ -48,10 +90,30 @@ jobs:
           - aarch64-linux-android
           - x86_64-linux-android
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout source ref
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cross-${{ matrix.target }}
+
       - name: Check target
-        run: cargo check --workspace --target ${{ matrix.target }}
+        run: cargo check --workspace --all-targets --target ${{ matrix.target }}
+
+      - name: Upload cross-check metadata
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nrusb-cross-check-${{ matrix.target }}-${{ github.sha }}
+          path: Cargo.lock
+          if-no-files-found: warn
+          retention-days: 14
