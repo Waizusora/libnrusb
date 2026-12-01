@@ -364,4 +364,12 @@ mod tests {
             Err(ConfigurationModelError::InterfaceCountMismatch { .. })
         ));
     }
-}
+}    for alternate in &alternates {
+        if usize::from(alternate.declared_endpoint_count) != alternate.endpoints.len() {
+            return Err(ConfigurationModelError::EndpointCountMismatch {
+                expected: alternate.declared_endpoint_count,
+                actual: alternate.endpoints.len(),
+            });
+        }
+    }
+
