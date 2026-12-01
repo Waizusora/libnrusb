@@ -440,7 +440,7 @@ mod tests {
         ];
         assert_eq!(
             parse_configuration_model(&bytes),
-            Err(ConfigurationModelError::EndpointCompanionWithoutEndpoint)
+            Err(ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint)
         );
     }
 
