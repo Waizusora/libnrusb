@@ -217,7 +217,7 @@ pub fn parse_configuration_descriptor(
             actual: descriptor.descriptor_type(),
         });
     }
-    if usize::from(descriptor.length()) < CONFIGURATION_DESCRIPTOR_LENGTH {
+    if usize::from(descriptor.length()) != CONFIGURATION_DESCRIPTOR_LENGTH {
         return Err(DescriptorError::InvalidStandardLength {
             expected: CONFIGURATION_DESCRIPTOR_LENGTH,
             actual: usize::from(descriptor.length()),
