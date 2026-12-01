@@ -57,6 +57,8 @@ pub enum ConfigurationModelError {
     DuplicateEndpointAddress { address: u8 },
     /// Reserved bits in the endpoint address were set.
     InvalidEndpointAddress { address: u8 },
+    /// The endpoint packet-size field has zero payload or reserved high bits set.
+    InvalidMaxPacketSize { value: u16 },
     /// Endpoint number zero is reserved for the default control pipe.
     EndpointZeroInConfiguration,
     /// Actual endpoint count differs from bNumEndpoints.
@@ -206,6 +208,12 @@ pub fn parse_configuration_model(
                 if address & 0x0f == 0 {
                     return Err(ConfigurationModelError::EndpointZeroInConfiguration);
                 }
+                let max_packet_size = u16::from_le_bytes([raw[4], raw[5]]);
+                if max_packet_size & 0xe000 != 0 || max_packet_size & 0x07ff == 0 {
+                    return Err(ConfigurationModelError::InvalidMaxPacketSize {
+                        value: max_packet_size,
+                    });
+                }
                 if parent.endpoints.iter().any(|endpoint| endpoint.address == address) {
                     return Err(ConfigurationModelError::DuplicateEndpointAddress { address });
                 }
@@ -213,7 +221,7 @@ pub fn parse_configuration_model(
                     address,
                     transfer_type: EndpointTransferType::from_attributes(raw[3]),
                     attributes: raw[3],
-                    max_packet_size: u16::from_le_bytes([raw[4], raw[5]]),
+                    max_packet_size,
                     interval: raw[6],
                     extra_descriptors: Vec::new(),
                 });
@@ -344,6 +352,28 @@ mod tests {
         assert!(matches!(
             parse_configuration_model(&reserved),
             Err(ConfigurationModelError::InvalidEndpointAddress { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_zero_payload_and_reserved_packet_size_bits() {
+        let zero_payload = [
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
+            7, 5, 0x81, 2, 0, 0, 0,
+        ];
+        assert!(matches!(
+            parse_configuration_model(&zero_payload),
+            Err(ConfigurationModelError::InvalidMaxPacketSize { .. })
+        ));
+        let reserved = [
+            9, 2, 25, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
+            7, 5, 0x81, 2, 64, 0xe0, 0,
+        ];
+        assert!(matches!(
+            parse_configuration_model(&reserved),
+            Err(ConfigurationModelError::InvalidMaxPacketSize { .. })
         ));
     }
 
