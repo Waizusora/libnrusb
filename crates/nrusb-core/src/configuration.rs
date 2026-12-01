@@ -236,7 +236,9 @@ pub fn parse_configuration_model(
                     );
                 };
                 let Some(endpoint) = parent.endpoints.last_mut() else {
-                    return Err(ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint);
+                    return Err(
+                        ConfigurationModelError::EndpointAssociatedDescriptorWithoutEndpoint,
+                    );
                 };
                 endpoint.extra_descriptors.push(item);
             }
