@@ -8,6 +8,9 @@ use crate::{
     DescriptorIter, DESCRIPTOR_TYPE_ENDPOINT, DESCRIPTOR_TYPE_INTERFACE,
 };
 
+const DESCRIPTOR_TYPE_SUPERSPEED_ENDPOINT_COMPANION: u8 = 0x30;
+const DESCRIPTOR_TYPE_SUPERSPEEDPLUS_ISOCHRONOUS_COMPANION: u8 = 0x31;
+
 /// Transfer type encoded in the two least-significant bits of bmAttributes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum EndpointTransferType {
@@ -46,6 +49,8 @@ pub enum ConfigurationModelError {
     InvalidEndpointLength { actual: usize },
     /// An endpoint descriptor appeared before any interface descriptor.
     EndpointWithoutInterface,
+    /// A SuperSpeed endpoint companion descriptor appeared without an endpoint.
+    EndpointCompanionWithoutEndpoint,
     /// An interface number and alternate-setting pair was repeated.
     DuplicateAlternateSetting { interface_number: u8, alternate_setting: u8 },
     /// An endpoint address was repeated within one alternate setting.
@@ -69,8 +74,8 @@ impl From<DescriptorError> for ConfigurationModelError {
 }
 
 /// Decoded standard endpoint descriptor fields.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct Endpoint {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Endpoint<'a> {
     /// Endpoint address, including its direction bit.
     pub address: u8,
     /// Transfer type derived from bmAttributes.
@@ -81,6 +86,8 @@ pub struct Endpoint {
     pub max_packet_size: u16,
     /// Polling interval as encoded by the device.
     pub interval: u8,
+    /// SuperSpeed endpoint companion descriptors associated with this endpoint.
+    pub extra_descriptors: Vec<Descriptor<'a>>,
 }
 
 /// One interface alternate setting and its endpoint collection.
@@ -101,7 +108,7 @@ pub struct InterfaceAlternate<'a> {
     /// Endpoint count declared by the interface descriptor.
     pub declared_endpoint_count: u8,
     /// Validated endpoint descriptors belonging to this alternate setting.
-    pub endpoints: Vec<Endpoint>,
+    pub endpoints: Vec<Endpoint<'a>>,
     /// Unknown and class-specific descriptors associated with this setting.
     pub extra_descriptors: Vec<Descriptor<'a>>,
 }
@@ -208,7 +215,18 @@ pub fn parse_configuration_model(
                     attributes: raw[3],
                     max_packet_size: u16::from_le_bytes([raw[4], raw[5]]),
                     interval: raw[6],
+                    extra_descriptors: Vec::new(),
                 });
+            }
+            DESCRIPTOR_TYPE_SUPERSPEED_ENDPOINT_COMPANION
+            | DESCRIPTOR_TYPE_SUPERSPEEDPLUS_ISOCHRONOUS_COMPANION => {
+                let Some(parent) = alternates.last_mut() else {
+                    return Err(ConfigurationModelError::EndpointCompanionWithoutEndpoint);
+                };
+                let Some(endpoint) = parent.endpoints.last_mut() else {
+                    return Err(ConfigurationModelError::EndpointCompanionWithoutEndpoint);
+                };
+                endpoint.extra_descriptors.push(item);
             }
             _ => {
                 if let Some(parent) = alternates.last_mut() {
@@ -365,6 +383,32 @@ mod tests {
         assert_eq!(
             parse_configuration_model(&bytes),
             Err(ConfigurationModelError::MissingDefaultAlternateSetting { interface_number: 0 })
+        );
+    }
+
+    #[test]
+    fn associates_superspeed_companion_with_its_endpoint() {
+        let bytes = [
+            9, 2, 35, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 1, 0xff, 0, 0, 0,
+            7, 5, 0x81, 2, 0, 4, 0,
+            6, 0x30, 0, 0, 0, 0,
+        ];
+        let model = parse_configuration_model(&bytes).unwrap();
+        assert_eq!(model.alternates[0].endpoints[0].extra_descriptors.len(), 1);
+        assert_eq!(model.alternates[0].endpoints[0].extra_descriptors[0].descriptor_type(), 0x30);
+    }
+
+    #[test]
+    fn rejects_endpoint_companion_without_endpoint() {
+        let bytes = [
+            9, 2, 24, 0, 1, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 0, 0xff, 0, 0, 0,
+            3, 0x30, 0,
+        ];
+        assert_eq!(
+            parse_configuration_model(&bytes),
+            Err(ConfigurationModelError::EndpointCompanionWithoutEndpoint)
         );
     }
 
