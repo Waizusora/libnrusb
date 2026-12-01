@@ -19,8 +19,8 @@ pub use configuration::{
     EndpointTransferType, InterfaceAlternate,
 };
 pub use descriptor::{
-    parse_configuration_descriptor, parse_device_descriptor, ConfigurationDescriptor,
-    Descriptor, DescriptorError, DescriptorIter, CONFIGURATION_DESCRIPTOR_LENGTH,
+    parse_configuration_descriptor, parse_device_descriptor, ConfigurationDescriptor, Descriptor,
+    DescriptorError, DescriptorIter, CONFIGURATION_DESCRIPTOR_LENGTH,
     DESCRIPTOR_TYPE_CONFIGURATION, DESCRIPTOR_TYPE_DEVICE, DESCRIPTOR_TYPE_ENDPOINT,
     DESCRIPTOR_TYPE_INTERFACE, DEVICE_DESCRIPTOR_LENGTH,
 };
