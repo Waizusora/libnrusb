@@ -7,12 +7,17 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-mod configuration;\nmod descriptor;
+mod configuration;
+mod descriptor;
 mod device;
 mod error;
 mod identity;
 
-pub use configuration::{\n    parse_configuration_model, ConfigurationModel, ConfigurationModelError, Endpoint,\n    EndpointTransferType, InterfaceAlternate,\n};\npub use descriptor::{
+pub use configuration::{
+    parse_configuration_model, ConfigurationModel, ConfigurationModelError, Endpoint,
+    EndpointTransferType, InterfaceAlternate,
+};
+pub use descriptor::{
     parse_configuration_descriptor, parse_device_descriptor, ConfigurationDescriptor,
     Descriptor, DescriptorError, DescriptorIter, CONFIGURATION_DESCRIPTOR_LENGTH,
     DESCRIPTOR_TYPE_CONFIGURATION, DESCRIPTOR_TYPE_DEVICE, DESCRIPTOR_TYPE_ENDPOINT,
