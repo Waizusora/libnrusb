@@ -118,7 +118,11 @@ impl<'a> DescriptorIter<'a> {
     /// Creates an iterator over a raw descriptor stream.
     #[must_use]
     pub const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, offset: 0, failed: false }
+        Self {
+            bytes,
+            offset: 0,
+            failed: false,
+        }
     }
 
     /// Returns the byte offset at which the next descriptor will be read.
@@ -160,7 +164,9 @@ impl<'a> Iterator for DescriptorIter<'a> {
         }
 
         self.offset += length_usize;
-        Some(Ok(Descriptor { bytes: &self.bytes[offset..self.offset] }))
+        Some(Ok(Descriptor {
+            bytes: &self.bytes[offset..self.offset],
+        }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -298,8 +304,24 @@ mod tests {
     };
 
     const DEVICE: [u8; 18] = [
-        18, DESCRIPTOR_TYPE_DEVICE, 0x00, 0x02, 0, 0, 0, 64, 0x34, 0x12, 0x78, 0x56, 0x00,
-        0x01, 1, 2, 3, 1,
+        18,
+        DESCRIPTOR_TYPE_DEVICE,
+        0x00,
+        0x02,
+        0,
+        0,
+        0,
+        64,
+        0x34,
+        0x12,
+        0x78,
+        0x56,
+        0x00,
+        0x01,
+        1,
+        2,
+        3,
+        1,
     ];
 
     #[test]
@@ -332,7 +354,10 @@ mod tests {
     #[test]
     fn rejects_zero_length_descriptor_without_looping() {
         let mut iter = DescriptorIter::new(&[0, 1, 2, 3]);
-        assert!(matches!(iter.next(), Some(Err(DescriptorError::InvalidLength { .. }))));
+        assert!(matches!(
+            iter.next(),
+            Some(Err(DescriptorError::InvalidLength { .. }))
+        ));
         assert!(iter.next().is_none());
     }
 
@@ -349,7 +374,10 @@ mod tests {
     fn rejects_trailing_single_byte() {
         let mut iter = DescriptorIter::new(&[2, 3, 0xaa]);
         assert!(iter.next().unwrap().is_ok());
-        assert!(matches!(iter.next(), Some(Err(DescriptorError::TruncatedHeader { .. }))));
+        assert!(matches!(
+            iter.next(),
+            Some(Err(DescriptorError::TruncatedHeader { .. }))
+        ));
     }
 
     #[test]
