@@ -82,10 +82,7 @@ impl SessionState {
     ///
     /// The configuration must have a non-zero value and no interfaces may
     /// remain claimed. The backend must issue SET_CONFIGURATION first.
-    pub fn set_configuration(
-        &mut self,
-        model: &ConfigurationModel<'_>,
-    ) -> Result<(), UsbError> {
+    pub fn set_configuration(&mut self, model: &ConfigurationModel<'_>) -> Result<(), UsbError> {
         self.ensure_open()?;
         if !self.claimed_interfaces.is_empty() {
             return Err(UsbError::new(ErrorKind::Busy));
@@ -121,7 +118,11 @@ impl SessionState {
     ) -> Result<(), UsbError> {
         self.ensure_open()?;
         self.ensure_matching_configuration(model)?;
-        if self.claimed_interfaces.iter().any(|claim| claim.number == interface_number) {
+        if self
+            .claimed_interfaces
+            .iter()
+            .any(|claim| claim.number == interface_number)
+        {
             return Err(UsbError::new(ErrorKind::Busy));
         }
         let has_default = model.alternates.iter().any(|alternate| {
@@ -211,7 +212,10 @@ impl SessionState {
     /// Disconnect clears all local ownership records. It does not attempt
     /// native release calls because the device is no longer available.
     pub fn disconnect(&mut self) -> Result<(), UsbError> {
-        if matches!(self.phase, SessionPhase::Closed | SessionPhase::Disconnected) {
+        if matches!(
+            self.phase,
+            SessionPhase::Closed | SessionPhase::Disconnected
+        ) {
             return Err(UsbError::new(ErrorKind::NoDevice));
         }
         self.claimed_interfaces.clear();
@@ -252,9 +256,7 @@ mod tests {
     use crate::{parse_configuration_model, ErrorKind};
 
     const CONFIGURATION: [u8; 27] = [
-        9, 2, 27, 0, 1, 1, 0, 0x80, 50,
-        9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-        9, 4, 0, 1, 0, 0xff, 0, 0, 0,
+        9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0, 9, 4, 0, 1, 0, 0xff, 0, 0, 0,
     ];
 
     fn model() -> crate::ConfigurationModel<'static> {
@@ -296,8 +298,14 @@ mod tests {
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
-        assert_eq!(state.set_configuration(&model).unwrap_err().kind(), ErrorKind::Busy);
-        assert_eq!(state.clear_configuration().unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(
+            state.set_configuration(&model).unwrap_err().kind(),
+            ErrorKind::Busy
+        );
+        assert_eq!(
+            state.clear_configuration().unwrap_err().kind(),
+            ErrorKind::Busy
+        );
     }
 
     #[test]
@@ -306,7 +314,10 @@ mod tests {
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
-        assert_eq!(state.claim_interface(&model, 0).unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(
+            state.claim_interface(&model, 0).unwrap_err().kind(),
+            ErrorKind::Busy
+        );
     }
 
     #[test]
@@ -316,7 +327,10 @@ mod tests {
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
         assert_eq!(
-            state.set_alternate_setting(&model, 0, 7).unwrap_err().kind(),
+            state
+                .set_alternate_setting(&model, 0, 7)
+                .unwrap_err()
+                .kind(),
             ErrorKind::InvalidParameter
         );
         assert_eq!(state.active_alternate_setting(0), Some(0));
@@ -342,7 +356,10 @@ mod tests {
         assert_eq!(state.phase(), SessionPhase::Disconnected);
         assert_eq!(state.active_configuration(), None);
         assert_eq!(state.claimed_interface_count(), 0);
-        assert_eq!(state.claim_interface(&model, 0).unwrap_err().kind(), ErrorKind::NoDevice);
+        assert_eq!(
+            state.claim_interface(&model, 0).unwrap_err().kind(),
+            ErrorKind::NoDevice
+        );
     }
 
     #[test]
@@ -353,6 +370,9 @@ mod tests {
         state.begin_close().unwrap();
         state.finish_close().unwrap();
         assert_eq!(state.disconnect().unwrap_err().kind(), ErrorKind::NoDevice);
-        assert_eq!(state.set_configuration(&model).unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(
+            state.set_configuration(&model).unwrap_err().kind(),
+            ErrorKind::Busy
+        );
     }
 }
