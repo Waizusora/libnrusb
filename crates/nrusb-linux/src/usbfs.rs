@@ -464,10 +464,7 @@ mod tests {
             calls += 1;
             assert_eq!(request.request_type, USB_DIRECTION_IN);
             assert_eq!(request.request, 6);
-            assert_eq!(
-                request.value,
-                u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8
-            );
+            assert_eq!(request.value, u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8);
             assert_eq!(request.index, 0);
             assert_eq!(request.length as usize, output.len());
             if calls == 1 {
