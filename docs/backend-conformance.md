@@ -197,9 +197,14 @@ endpoint/type validation, ID uniqueness, legal and illegal lifecycle changes,
 cancellation lifetime, single terminal completion, impossible actual lengths,
 native status mapping, and 32-/64-bit base-URB layout sizes.
 
-This stage is an ownership/state-machine foundation only. It does not issue
-SUBMITURB, DISCARDURB, REAPURB, or REAPURBNDELAY ioctls, and does not yet claim
-asynchronous transfer support or hardware conformance.
+This stage provides the queue-level native ioctl boundary for SUBMITURB,
+DISCARDURB, and REAPURBNDELAY. The queue validates returned URB pointers against
+its owned pinned descriptors before reading kernel-written completion fields.
+Submit failure retires the prepared entry; discard failure preserves Submitted;
+a successful discard remains nonterminal until reap. Injected tests exercise
+these transitions, empty nonblocking reap, unknown pointers, and one-shot
+completion. Public device-handle integration, concurrency with session state,
+close/disconnect cleanup, and hardware conformance remain outstanding.
 
 | Case | Expected result |
 |---|---|
@@ -286,3 +291,20 @@ It is eligible for a stable public API only after transfer lifetime, cancellatio
 close, disconnect, and error-mapping tests pass on each supported target.
 Hardware validation is recorded separately and must identify tested devices,
 USB speeds, operating-system versions, and transfer types.
+
+## Stage 13A native USBFS URB ioctl boundary
+
+The URB queue now issues the Linux USBFS SUBMITURB, DISCARDURB, and
+REAPURBNDELAY ioctl requests. Native descriptors remain pinned and buffers
+remain owned until a matching completion pointer is returned by the kernel.
+The pointer is checked against the queue's ownership index before kernel-written
+status and actual_length fields are read. EAGAIN from nonblocking reap is
+reported as no completion. Submit and discard operations commit their state
+transitions only after the respective ioctl succeeds.
+
+Injected tests cover submission failure cleanup, successful submission state,
+cancellation failure preservation, nonblocking empty reap, unknown completion
+pointer rejection, and exactly-once valid completion. These tests do not replace
+real USBFS integration or physical-device testing. The primitives are not yet
+exposed as LinuxDeviceHandle asynchronous methods; session mutation exclusion,
+close/drop cleanup, and disconnect races are next-stage requirements.
