@@ -10,8 +10,8 @@ use std::mem::size_of;
 use std::os::fd::AsRawFd;
 
 use nrusb_core::{
-    parse_device_descriptor, ConfigurationModel, DeviceDescriptor, ErrorKind, UsbError,
-    DEVICE_DESCRIPTOR_LENGTH,
+    parse_configuration_model, parse_device_descriptor, ConfigurationModel, DeviceDescriptor,
+    ErrorKind, UsbError, DEVICE_DESCRIPTOR_LENGTH,
 };
 
 use super::LinuxDeviceHandle;
@@ -71,6 +71,8 @@ pub const USB_DIRECTION_IN: u8 = 0x80;
 pub const USB_REQUEST_GET_DESCRIPTOR: u8 = 0x06;
 /// Device descriptor type used by GET_DESCRIPTOR.
 pub const USB_DESCRIPTOR_DEVICE: u8 = 0x01;
+/// Configuration descriptor type used by GET_DESCRIPTOR.
+pub const USB_DESCRIPTOR_CONFIGURATION: u8 = 0x02;
 
 /// Setup fields for one synchronous USB control transfer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,6 +126,18 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        self.control_transfer_locked(request, data, timeout_ms)
+    }
+
+    fn control_transfer_locked(
+        &self,
+        request: ControlRequest,
+        data: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<usize, UsbError> {
+        if data.len() != usize::from(request.length) {
+            return Err(UsbError::new(ErrorKind::InvalidParameter));
+        }
         let mut transfer = UsbDevFsControlTransfer {
             request_type: request.request_type,
             request: request.request,
@@ -168,6 +182,42 @@ impl LinuxDeviceHandle {
             return Err(UsbError::new(ErrorKind::InvalidData));
         }
         parse_device_descriptor(&bytes).map_err(|_| UsbError::new(ErrorKind::InvalidData))
+    }
+
+    /// Verifies that the live device descriptor still matches the enumeration snapshot.
+    ///
+    /// A mismatch indicates that the device node no longer represents the
+    /// observed device or that descriptor data changed unexpectedly.
+    pub fn verify_device_descriptor(&self, timeout_ms: u32) -> Result<(), UsbError> {
+        let descriptor = self.read_device_descriptor(timeout_ms)?;
+        if descriptor != self.info.descriptor {
+            return Err(UsbError::new(ErrorKind::InvalidData));
+        }
+        Ok(())
+    }
+
+    /// Reads and validates one complete configuration descriptor from the device.
+    ///
+    /// The method first fetches the nine-byte configuration header, obtains
+    /// the total length, then fetches the complete descriptor stream. Both
+    /// transfers are serialized under the handle lock. The configuration
+    /// index must be less than the number of configurations from the
+    /// enumeration snapshot. The returned bytes are validated as a complete
+    /// interface and endpoint hierarchy before they are exposed to the caller.
+    pub fn read_configuration_descriptor(
+        &self,
+        descriptor_index: u8,
+        timeout_ms: u32,
+    ) -> Result<Vec<u8>, UsbError> {
+        let _state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        read_configuration_descriptor_with(
+            descriptor_index,
+            self.info.descriptor.num_configurations,
+            |request, data| self.control_transfer_locked(request, data, timeout_ms),
+        )
     }
 
     /// Selects a configuration and commits local state only after USBFS succeeds.
@@ -281,6 +331,62 @@ impl LinuxDeviceHandle {
     }
 }
 
+fn read_configuration_descriptor_with<F>(
+    descriptor_index: u8,
+    num_configurations: u8,
+    mut transfer: F,
+) -> Result<Vec<u8>, UsbError>
+where
+    F: FnMut(ControlRequest, &mut [u8]) -> Result<usize, UsbError>,
+{
+    if descriptor_index >= num_configurations {
+        return Err(UsbError::new(ErrorKind::InvalidParameter));
+    }
+
+    let request = ControlRequest::new(
+        USB_DIRECTION_IN,
+        USB_REQUEST_GET_DESCRIPTOR,
+        (u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8) | u16::from(descriptor_index),
+        0,
+        9,
+    );
+    let mut header = [0_u8; 9];
+    let header_length = transfer(request, &mut header)?;
+    if header_length != header.len()
+        || header[0] != 9
+        || header[1] != USB_DESCRIPTOR_CONFIGURATION
+    {
+        return Err(UsbError::new(ErrorKind::InvalidData));
+    }
+
+    let total_length = usize::from(u16::from_le_bytes([header[2], header[3]]));
+    if total_length < header.len() {
+        return Err(UsbError::new(ErrorKind::InvalidData));
+    }
+
+    let bytes = if total_length == header.len() {
+        header.to_vec()
+    } else {
+        let request = ControlRequest::new(
+            USB_DIRECTION_IN,
+            USB_REQUEST_GET_DESCRIPTOR,
+            (u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8)
+                | u16::from(descriptor_index),
+            0,
+            total_length as u16,
+        );
+        let mut bytes = vec![0_u8; total_length];
+        let actual = transfer(request, &mut bytes)?;
+        if actual != total_length {
+            return Err(UsbError::new(ErrorKind::InvalidData));
+        }
+        bytes
+    };
+
+    parse_configuration_model(&bytes).map_err(|_| UsbError::new(ErrorKind::InvalidData))?;
+    Ok(bytes)
+}
+
 fn ioctl_with_pointer<T>(
     fd: libc::c_int,
     request: libc::c_ulong,
@@ -327,7 +433,8 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        map_errno, ControlRequest, LinuxDeviceHandle, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
+        map_errno, read_configuration_descriptor_with, ControlRequest, LinuxDeviceHandle,
+        USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
     use nrusb_core::{ErrorKind, SessionState};
     use std::io;
@@ -339,6 +446,96 @@ mod tests {
         assert_eq!(request.request, 6);
         assert_eq!(request.value, u16::from(USB_DESCRIPTOR_DEVICE) << 8);
         assert_eq!(request.length, 18);
+    }
+
+    const CONFIGURATION_STREAM: [u8; 18] = [
+        9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0,
+    ];
+
+    #[test]
+    fn reads_configuration_header_then_complete_stream() {
+        let mut calls = 0;
+        let bytes = read_configuration_descriptor_with(0, 1, |request, output| {
+            calls += 1;
+            assert_eq!(request.request_type, USB_DIRECTION_IN);
+            assert_eq!(request.request, 6);
+            assert_eq!(request.value, 0x0200);
+            assert_eq!(request.index, 0);
+            assert_eq!(request.length as usize, output.len());
+            if calls == 1 {
+                output.copy_from_slice(&CONFIGURATION_STREAM[..9]);
+                Ok(9)
+            } else {
+                output.copy_from_slice(&CONFIGURATION_STREAM);
+                Ok(CONFIGURATION_STREAM.len())
+            }
+        })
+        .unwrap();
+
+        assert_eq!(calls, 2);
+        assert_eq!(bytes, CONFIGURATION_STREAM);
+    }
+
+    #[test]
+    fn rejects_configuration_index_outside_device_descriptor_count() {
+        let mut called = false;
+        let result = read_configuration_descriptor_with(1, 1, |_, _| {
+            called = true;
+            Ok(0)
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidParameter);
+        assert!(!called);
+    }
+
+    #[test]
+    fn rejects_short_configuration_header() {
+        let result = read_configuration_descriptor_with(0, 1, |_, output| {
+            output[..8].copy_from_slice(&CONFIGURATION_STREAM[..8]);
+            Ok(8)
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_invalid_configuration_header_type() {
+        let result = read_configuration_descriptor_with(0, 1, |_, output| {
+            output.copy_from_slice(&[9, 1, 18, 0, 1, 1, 0, 0x80, 50]);
+            Ok(9)
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_short_configuration_body() {
+        let mut calls = 0;
+        let result = read_configuration_descriptor_with(0, 1, |_, output| {
+            calls += 1;
+            if calls == 1 {
+                output.copy_from_slice(&CONFIGURATION_STREAM[..9]);
+                Ok(9)
+            } else {
+                output[..17].copy_from_slice(&CONFIGURATION_STREAM[..17]);
+                Ok(17)
+            }
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_malformed_configuration_hierarchy() {
+        let malformed = [
+            9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0,
+        ];
+        let result = read_configuration_descriptor_with(0, 1, |_, output| {
+            if output.len() == 9 {
+                output.copy_from_slice(&malformed[..9]);
+                Ok(9)
+            } else {
+                output.copy_from_slice(&malformed);
+                Ok(malformed.len())
+            }
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
     }
 
     #[test]
