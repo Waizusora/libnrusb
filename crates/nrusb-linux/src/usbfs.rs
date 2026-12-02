@@ -402,11 +402,7 @@ impl LinuxDeviceHandle {
     /// specified interface, and that interface must be claimed by this handle.
     /// This uses USBDEVFS_CLEAR_HALT rather than a control request so the
     /// kernel's endpoint-toggle bookkeeping remains synchronized.
-    pub fn clear_halt(
-        &self,
-        interface_number: u8,
-        endpoint_address: u8,
-    ) -> Result<(), UsbError> {
+    pub fn clear_halt(&self, interface_number: u8, endpoint_address: u8) -> Result<(), UsbError> {
         endpoint_operation_locked(
             &self.session,
             &self.active_endpoints,
@@ -497,7 +493,13 @@ where
     let endpoints = endpoints
         .as_deref()
         .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
-    endpoint_operation_with(&state, endpoints, interface_number, endpoint_address, operation)
+    endpoint_operation_with(
+        &state,
+        endpoints,
+        interface_number,
+        endpoint_address,
+        operation,
+    )
 }
 
 fn endpoint_operation_with<F>(
@@ -657,10 +659,7 @@ fn validate_transfer_length(length: usize) -> Result<libc::c_uint, UsbError> {
     libc::c_uint::try_from(length).map_err(|_| UsbError::new(ErrorKind::InvalidParameter))
 }
 
-fn usbfs_clear_halt(
-    fd: libc::c_int,
-    endpoint_address: u8,
-) -> Result<(), UsbError> {
+fn usbfs_clear_halt(fd: libc::c_int, endpoint_address: u8) -> Result<(), UsbError> {
     usbfs_clear_halt_with(endpoint_address, |endpoint| {
         // SAFETY: endpoint is a valid pointer to the unsigned-int argument
         // required by USBDEVFS_CLEAR_HALT for the duration of the ioctl.
@@ -802,8 +801,8 @@ mod tests {
         endpoint_transfer_with, ioctl_result, map_errno, read_configuration_descriptor_with,
         usbfs_bulk_transfer_with, usbfs_clear_halt_with, validate_endpoint,
         validate_transfer_length, verify_device_descriptor_match, ActiveEndpoint, ControlRequest,
-        LinuxDeviceHandle, USBDEVFS_CLEAR_HALT,
-        USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
+        LinuxDeviceHandle, USBDEVFS_CLEAR_HALT, USB_DESCRIPTOR_CONFIGURATION,
+        USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
     use nrusb_core::{EndpointTransferType, ErrorKind, SessionState};
     use std::io;
@@ -998,7 +997,9 @@ mod tests {
     fn clear_halt_rejects_endpoint_zero_and_reserved_address_bits() {
         for address in [0x00, 0x80, 0x91] {
             assert_eq!(
-                usbfs_clear_halt_with(address, |_| Ok(())).unwrap_err().kind(),
+                usbfs_clear_halt_with(address, |_| Ok(()))
+                    .unwrap_err()
+                    .kind(), 
                 ErrorKind::InvalidParameter
             );
         }
@@ -1013,18 +1014,16 @@ mod tests {
             (libc::EBUSY, ErrorKind::Busy),
             (libc::EINVAL, ErrorKind::InvalidParameter),
         ] {
-            let error = usbfs_clear_halt_with(0x81, |_| {
-                Err(io::Error::from_raw_os_error(errno))
-            })
-            .unwrap_err();
+            let error = usbfs_clear_halt_with(0x81, |_| Err(io::Error::from_raw_os_error(errno)))
+                .unwrap_err();
             assert_eq!(error.kind(), expected, "errno {errno}");
         }
     }
 
     #[test]
     fn clear_halt_requires_claimed_active_bulk_or_interrupt_endpoint() {
-        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
-            .unwrap();
+        let model =
+            nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT).unwrap();
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         let endpoints = super::endpoint_bindings(&model);
