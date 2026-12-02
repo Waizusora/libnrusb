@@ -105,6 +105,15 @@ invoke the native operation, and that session plus endpoint metadata locks
 remain held through synchronous completion. Isochronous and asynchronous URB
 submission/reaping remain unimplemented.
 
+Stage 11 adds checked conversion of caller buffer lengths to the USBFS
+`unsigned int` request field without imposing an undocumented fixed transfer
+ceiling. It also adds explicit `clear_halt` for validated, claimed bulk and
+interrupt endpoints. The operation uses `USBDEVFS_CLEAR_HALT`, preserving the
+kernel's endpoint data-toggle bookkeeping, and is serialized against transfers
+and interface/configuration changes. A stalled transfer remains a `Pipe` error;
+callers may explicitly clear the halt and retry. The backend does not retry
+implicitly because replaying an OUT transfer may duplicate device-side effects.
+
 Stage 8 adds live configuration descriptor retrieval using a two-request
 GET_DESCRIPTOR sequence. The backend fetches and validates the nine-byte
 configuration header, bounds the descriptor index using the enumeration
