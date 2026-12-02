@@ -317,6 +317,7 @@ fn map_urb_status(status: i32) -> UsbError {
 // target ABI while keeping this descriptor Send-compatible for queue ownership.
 #[repr(C)]
 #[derive(Debug)]
+#[allow(dead_code)] // Remaining fields are populated/consumed by native ioctl integration in the next stage.
 struct UsbDevFsUrb {
     transfer_type: u8,
     endpoint: u8,
