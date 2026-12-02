@@ -177,7 +177,9 @@ impl UrbQueue {
     where
         F: FnOnce(usize) -> io::Result<()>,
     {
-        let transfer = self.transfers.get(&id)
+        let transfer = self
+            .transfers
+            .get(&id)
             .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
         if transfer.state != UrbState::Prepared {
             return Err(UsbError::new(ErrorKind::Busy));
@@ -196,7 +198,9 @@ impl UrbQueue {
     where
         F: FnOnce(usize) -> io::Result<()>,
     {
-        let transfer = self.transfers.get(&id)
+        let transfer = self
+            .transfers
+            .get(&id)
             .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
         if transfer.state != UrbState::Submitted {
             return Err(UsbError::new(ErrorKind::Busy));
@@ -213,19 +217,30 @@ impl UrbQueue {
     where
         F: FnOnce() -> io::Result<Option<usize>>,
     {
-        let Some(pointer) = reap().map_err(map_io_error)? else { return Ok(None); };
-        let id = self.pointer_index.get(&pointer).copied()
+        let Some(pointer) = reap().map_err(map_io_error)? else {
+            return Ok(None);
+        };
+        let id = self
+            .pointer_index
+            .get(&pointer)
+            .copied()
             .ok_or_else(|| UsbError::new(ErrorKind::InvalidData))?;
         let transfer = self.transfers.get(&id)
             .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
         let expected = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
-        if expected != pointer || !matches!(transfer.state, UrbState::Submitted | UrbState::CancellationRequested) {
+        if expected != pointer
+            || !matches!(
+                transfer.state,
+                UrbState::Submitted | UrbState::CancellationRequested
+            )
+        {
             return Err(UsbError::new(ErrorKind::InvalidData));
         }
         // SAFETY: the pointer was matched to a pinned URB owned by this queue;
         // REAPURBNDELAY returned it, so the kernel has relinquished ownership.
         let native = unsafe { &*(pointer as *const UsbDevFsUrb) };
-        self.complete(id, native.status, native.actual_length).map(Some)
+        self.complete(id, native.status, native.actual_length)
+            .map(Some)
     }
 
     /// Calls USBDEVFS_SUBMITURB for a prepared transfer.
@@ -424,15 +439,23 @@ fn ioctl_reap_nonblocking(fd: RawFd) -> io::Result<Option<usize>> {
     let result = unsafe { libc::ioctl(fd, USBDEVFS_REAPURBNDELAY, &mut completed) };
     if result < 0 {
         let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::EAGAIN) { return Ok(None); }
+        if error.raw_os_error() == Some(libc::EAGAIN) {
+            return Ok(None);
+        }
         return Err(error);
     }
-    if completed.is_null() { return Err(io::Error::from_raw_os_error(libc::EINVAL)); }
+    if completed.is_null() {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
     Ok(Some(completed as usize))
 }
 
 fn ioctl_status(result: libc::c_int) -> io::Result<()> {
-    if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 fn map_urb_status(status: i32) -> UsbError {
@@ -674,15 +697,28 @@ mod tests {
     #[test]
     fn submit_failure_retires_prepared_urb_and_success_commits_state() {
         let mut queue = UrbQueue::new();
-        let failed = queue.prepare(0x81, EndpointTransferType::Bulk, vec![1; 4]).unwrap();
-        let error = queue.submit_with(failed, |_| Err(std::io::Error::from_raw_os_error(libc::EACCES))).unwrap_err();
+        let failed = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![1; 4])
+            .unwrap();
+        let error = queue
+            .submit_with(failed, |_| {
+                Err(std::io::Error::from_raw_os_error(libc::EACCES))
+            })
+            .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::AccessDenied);
         assert_eq!(queue.state(failed), None);
         assert_eq!(queue.pending_count(), 0);
 
-        let id = queue.prepare(0x81, EndpointTransferType::Bulk, vec![1; 4]).unwrap();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![1; 4])
+            .unwrap();
         let mut seen = 0;
-        queue.submit_with(id, |pointer| { seen = pointer; Ok(()) }).unwrap();
+        queue
+            .submit_with(id, |pointer| {
+                seen = pointer;
+                Ok(())
+            })
+            .unwrap();
         assert_ne!(seen, 0);
         assert_eq!(queue.state(id), Some(UrbState::Submitted));
     }
@@ -690,10 +726,15 @@ mod tests {
     #[test]
     fn cancellation_failure_preserves_submitted_state() {
         let mut queue = UrbQueue::new();
-        let id = queue.prepare(0x01, EndpointTransferType::Bulk, vec![1]).unwrap();
+        let id = queue
+            .prepare(0x01, EndpointTransferType::Bulk, vec![1])
+            .unwrap();
         queue.mark_submitted(id).unwrap();
         assert_eq!(
-            queue.cancel_with(id, |_| Err(std::io::Error::from_raw_os_error(libc::EBUSY))).unwrap_err().kind(),
+            queue
+                .cancel_with(id, |_| Err(std::io::Error::from_raw_os_error(libc::EBUSY)))
+                .unwrap_err()
+                .kind(),
             ErrorKind::Busy
         );
         assert_eq!(queue.state(id), Some(UrbState::Submitted));
@@ -713,9 +754,12 @@ mod tests {
     #[test]
     fn reaping_valid_owned_pointer_returns_completion_once() {
         let mut queue = UrbQueue::new();
-        let id = queue.prepare(0x81, EndpointTransferType::Bulk, vec![0; 8]).unwrap();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![0; 8])
+            .unwrap();
         queue.mark_submitted(id).unwrap();
-        let pointer = queue.transfers.get(&id).unwrap().urb.as_ref().get_ref() as *const super::UsbDevFsUrb as usize;
+        let pointer = queue.transfers.get(&id).unwrap().urb.as_ref().get_ref()
+            as *const super::UsbDevFsUrb as usize;
         let native = queue.transfers.get_mut(&id).unwrap().urb.as_mut().get_mut();
         native.status = 0;
         native.actual_length = 6;
@@ -725,7 +769,10 @@ mod tests {
         assert_eq!(completion.actual_length, 6);
         assert_eq!(completion.result, Ok(6));
         assert_eq!(queue.pending_count(), 0);
-        assert_eq!(queue.reap_with(|| Ok(Some(pointer))).unwrap_err().kind(), ErrorKind::InvalidData);
+        assert_eq!(
+            queue.reap_with(|| Ok(Some(pointer))).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
     }
 
 }
