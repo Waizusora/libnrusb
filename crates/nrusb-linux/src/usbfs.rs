@@ -212,7 +212,10 @@ impl LinuxDeviceHandle {
         model: &ConfigurationModel<'_>,
         interface_number: u8,
     ) -> Result<(), UsbError> {
-        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.claim_interface(model, interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
@@ -228,7 +231,10 @@ impl LinuxDeviceHandle {
         interface_number: u8,
         alternate_setting: u8,
     ) -> Result<(), UsbError> {
-        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.set_alternate_setting(model, interface_number, alternate_setting)?;
         let mut setting = UsbDevFsSetInterface {
@@ -242,7 +248,10 @@ impl LinuxDeviceHandle {
 
     /// Releases an interface and retains the claim record if USBFS fails.
     pub fn release_interface(&self, interface_number: u8) -> Result<(), UsbError> {
-        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.release_interface(interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
