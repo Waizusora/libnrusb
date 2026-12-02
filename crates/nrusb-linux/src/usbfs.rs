@@ -405,14 +405,14 @@ impl LinuxDeviceHandle {
         let active_endpoints = endpoints
             .as_deref()
             .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
-        validate_endpoint(
+        endpoint_transfer_with(
+            &state,
             active_endpoints,
             interface_number,
-            active_alternate,
             endpoint_address,
             expected_type,
-        )?;
-        usbfs_bulk_transfer(self._file.as_raw_fd(), endpoint_address, data, timeout_ms)
+            || usbfs_bulk_transfer(self._file.as_raw_fd(), endpoint_address, data, timeout_ms),
+        )
     }
 
     /// Returns the number of interfaces currently claimed by this handle.
@@ -445,6 +445,36 @@ fn endpoint_bindings(model: &ConfigurationModel<'_>) -> Vec<ActiveEndpoint> {
             })
         })
         .collect()
+}
+
+fn endpoint_transfer_with<F>(
+    state: &nrusb_core::SessionState,
+    endpoints: &[ActiveEndpoint],
+    interface_number: u8,
+    endpoint_address: u8,
+    expected_type: EndpointTransferType,
+    transfer: F,
+) -> Result<usize, UsbError>
+where
+    F: FnOnce() -> Result<usize, UsbError>,
+{
+    let active_alternate = match state.phase() {
+        SessionPhase::Open => state
+            .active_alternate_setting(interface_number)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?,
+        SessionPhase::Disconnected => return Err(UsbError::new(ErrorKind::NoDevice)),
+        SessionPhase::Closing | SessionPhase::Closed => {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+    };
+    validate_endpoint(
+        endpoints,
+        interface_number,
+        active_alternate,
+        endpoint_address,
+        expected_type,
+    )?;
+    transfer()
 }
 
 fn validate_endpoint(
@@ -636,8 +666,9 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ioctl_result, map_errno, read_configuration_descriptor_with, usbfs_bulk_transfer_with,
-        validate_endpoint, verify_device_descriptor_match, ActiveEndpoint, ControlRequest,
+        endpoint_transfer_with, ioctl_result, map_errno, read_configuration_descriptor_with,
+        usbfs_bulk_transfer_with, validate_endpoint, verify_device_descriptor_match,
+        ActiveEndpoint, ControlRequest,
         LinuxDeviceHandle,
         USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
@@ -796,6 +827,93 @@ mod tests {
         let mut data = [0_u8; 8];
         let error = usbfs_bulk_transfer_with(0x81, &mut data, 100, |_| Ok(9)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    const CONFIGURATION_WITH_BULK_ENDPOINT: [u8; 25] = [
+        9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
+    ];
+
+    #[test]
+    fn endpoint_transfer_injects_success_only_after_claim_and_validation() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
+            .unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        let endpoints = super::endpoint_bindings(&model);
+        let mut called = false;
+        let unclaimed = endpoint_transfer_with(
+            &state,
+            &endpoints,
+            0,
+            0x81,
+            EndpointTransferType::Bulk,
+            || {
+                called = true;
+                Ok(3)
+            },
+        );
+        assert_eq!(unclaimed.unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(!called);
+
+        state.claim_interface(&model, 0).unwrap();
+        let transferred = endpoint_transfer_with(
+            &state,
+            &endpoints,
+            0,
+            0x81,
+            EndpointTransferType::Bulk,
+            || {
+                called = true;
+                Ok(3)
+            },
+        )
+        .unwrap();
+        assert_eq!(transferred, 3);
+        assert!(called);
+    }
+
+    #[test]
+    fn endpoint_transfer_does_not_invoke_native_operation_for_invalid_endpoint() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
+            .unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        state.claim_interface(&model, 0).unwrap();
+        let endpoints = super::endpoint_bindings(&model);
+        let mut called = false;
+        let result = endpoint_transfer_with(
+            &state,
+            &endpoints,
+            0,
+            0x81,
+            EndpointTransferType::Interrupt,
+            || {
+                called = true;
+                Ok(0)
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidParameter);
+        assert!(!called);
+    }
+
+    #[test]
+    fn endpoint_transfer_propagates_disconnect_without_native_operation() {
+        let mut state = SessionState::new();
+        state.disconnect().unwrap();
+        let mut called = false;
+        let result = endpoint_transfer_with(
+            &state,
+            &[],
+            0,
+            0x81,
+            EndpointTransferType::Bulk,
+            || {
+                called = true;
+                Ok(0)
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::NoDevice);
+        assert!(!called);
     }
 
     #[test]
