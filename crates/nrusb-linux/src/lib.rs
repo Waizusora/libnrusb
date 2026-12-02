@@ -1,8 +1,8 @@
 //! Experimental Linux USBFS device discovery and handle ownership.
 //!
 //! This crate implements sysfs-based enumeration, owned USBFS handles, and
-//! synchronous control/configuration/interface operations. Bulk and asynchronous
-//! transfers are not implemented.
+//! synchronous control, bulk, interrupt, configuration, and interface operations.
+//! Isochronous and asynchronous transfers are not implemented.
 
 #![cfg(target_os = "linux")]
 #![deny(unsafe_code)]
@@ -23,8 +23,17 @@ pub use usbfs::{
 };
 
 use nrusb_core::{
-    parse_device_descriptor, BackendId, DeviceId, DeviceInfo, DeviceSpeed, ErrorKind, UsbError,
+    parse_device_descriptor, BackendId, DeviceId, DeviceInfo, DeviceSpeed, EndpointTransferType,
+    ErrorKind, UsbError,
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ActiveEndpoint {
+    interface_number: u8,
+    alternate_setting: u8,
+    address: u8,
+    transfer_type: EndpointTransferType,
+}
 
 /// Backend identity used by Linux USBFS device snapshots.
 pub const LINUX_USBFS_BACKEND_ID: BackendId = BackendId::new("linux-usbfs");
@@ -157,6 +166,7 @@ impl LinuxUsbfsBackend {
             info: *device,
             _file: file,
             session: Mutex::new(nrusb_core::SessionState::new()),
+            active_endpoints: Mutex::new(None),
         })
     }
 }
@@ -170,6 +180,7 @@ pub struct LinuxDeviceHandle {
     info: DeviceInfo,
     _file: File,
     session: Mutex<nrusb_core::SessionState>,
+    active_endpoints: Mutex<Option<Vec<ActiveEndpoint>>>,
 }
 
 impl LinuxDeviceHandle {
