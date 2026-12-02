@@ -10,3 +10,4 @@ authors.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nrusb-core = { path = "../nrusb-core", version = "0.1.0" }
+libc = "0.2"
