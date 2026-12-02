@@ -73,6 +73,39 @@ remain outstanding.
 | Live device descriptor differs from sysfs snapshot | InvalidData |
 | Complete configuration stream | Validated raw descriptor bytes returned |
 
+## Stage 9 Linux USBFS endpoint transfer coverage
+
+The Linux backend implements synchronous bulk transfers and single-shot
+interrupt transfers. Both use the USBFS bulk-transfer ioctl; the kernel selects
+the interrupt path from the endpoint descriptor for interrupt endpoints.
+Endpoint metadata is snapshotted from the selected, validated configuration.
+Transfers require a claimed interface and the endpoint in its active alternate
+setting. The endpoint address supplies the transfer direction. The per-handle
+lock serializes transfers with interface/configuration changes and release.
+
+Automated tests cover endpoint address validation, exact direction/address
+matching, active interface and alternate-setting lookup, transfer-type
+mismatch, zero-length requests, and short-transfer result handling. Native
+ioctl success, timeout, stall, and disconnect behavior still require Linux
+integration and physical-device tests.
+
+| Case | Expected result |
+|---|---|
+| Bulk endpoint in active alternate setting | Transfer submitted |
+| Interrupt endpoint in active alternate setting | Single-shot interrupt transfer submitted |
+| Endpoint belongs to another interface | NotFound; no ioctl |
+| Endpoint belongs to an inactive alternate setting | NotFound; no ioctl |
+| Interface is not claimed | NotFound; no ioctl |
+| Endpoint zero or reserved address bits | InvalidParameter; no ioctl |
+| Endpoint transfer type does not match operation | InvalidParameter; no ioctl |
+| IN endpoint address | Data copied into caller buffer |
+| OUT endpoint address | Caller buffer supplied to device |
+| Short packet / partial completion | Actual byte count returned |
+| Zero-length transfer | Accepted and actual count returned |
+| Timeout | Timeout |
+| Endpoint stall | Pipe |
+| Device disconnect during transfer | NoDevice |
+
 ## Required discovery and open cases
 
 | Case | Expected result |
