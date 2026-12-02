@@ -360,9 +360,7 @@ where
     );
     let mut header = [0_u8; 9];
     let header_length = transfer(request, &mut header)?;
-    if header_length != header.len()
-        || header[0] != 9
-        || header[1] != USB_DESCRIPTOR_CONFIGURATION
+    if header_length != header.len() || header[0] != 9 || header[1] != USB_DESCRIPTOR_CONFIGURATION
     {
         return Err(UsbError::new(ErrorKind::InvalidData));
     }
@@ -378,8 +376,7 @@ where
         let request = ControlRequest::new(
             USB_DIRECTION_IN,
             USB_REQUEST_GET_DESCRIPTOR,
-            (u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8)
-                | u16::from(descriptor_index),
+            (u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8) | u16::from(descriptor_index),
             0,
             total_length as u16,
         );
@@ -457,9 +454,8 @@ mod tests {
         assert_eq!(request.length, 18);
     }
 
-    const CONFIGURATION_STREAM: [u8; 18] = [
-        9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-    ];
+    const CONFIGURATION_STREAM: [u8; 18] =
+        [9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0];
 
     #[test]
     fn reads_configuration_header_then_complete_stream() {
@@ -544,9 +540,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_configuration_hierarchy() {
-        let malformed = [
-            9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0,
-        ];
+        let malformed = [9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0];
         let result = read_configuration_descriptor_with(0, 1, |_, output| {
             if output.len() == 9 {
                 output.copy_from_slice(&malformed[..9]);
