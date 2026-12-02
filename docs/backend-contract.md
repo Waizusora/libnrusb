@@ -134,11 +134,12 @@ are returned. The two requests are serialized under the handle mutex.
 A separate verification operation compares the live device descriptor with
 the sysfs enumeration snapshot and reports mismatches as InvalidData.
 
-Bulk, interrupt, isochronous, asynchronous URB, hotplug/event handling, explicit
-kernel-driver management, and orderly fallible close are not implemented. The
-backend remains experimental and is not integrated into the stable public
-facade. Real-device permission, claim, disconnect, and descriptor tests remain
-required before hardware conformance can be claimed.
+Bulk and interrupt synchronous transfers are implemented. Isochronous
+transfers, native asynchronous URB submission/reaping, hotplug/event handling,
+explicit kernel-driver management, and orderly fallible close are not
+implemented. The backend remains experimental and is not integrated into the
+stable public facade. Real-device permission, claim, disconnect, and descriptor
+tests remain required before hardware conformance can be claimed.
 
 ## Error translation
 
