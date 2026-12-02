@@ -145,7 +145,7 @@ impl UrbQueue {
             .next_id
             .checked_add(1)
             .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
-        let transfer = OwnedUrb::new(id, endpoint, transfer_type, buffer)?;
+        let transfer = OwnedUrb::new(endpoint, transfer_type, buffer)?;
         self.transfers.insert(id, transfer);
         self.next_id = next_id;
         Ok(id)
