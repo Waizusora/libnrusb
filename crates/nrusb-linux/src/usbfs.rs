@@ -90,14 +90,14 @@ pub struct ControlRequest {
 impl ControlRequest {
     /// Creates a control request setup.
     #[must_use]
-    pub const fn new(
-        request_type: u8,
-        request: u8,
-        value: u16,
-        index: u16,
-        length: u16,
-    ) -> Self {
-        Self { request_type, request, value, index, length }
+    pub const fn new(request_type: u8, request: u8, value: u16, index: u16, length: u16) -> Self {
+        Self {
+            request_type,
+            request,
+            value,
+            index,
+            length,
+        }
     }
 }
 
@@ -120,7 +120,10 @@ impl LinuxDeviceHandle {
         if data.len() != usize::from(request.length) {
             return Err(UsbError::new(ErrorKind::InvalidParameter));
         }
-        let _state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let _state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut transfer = UsbDevFsControlTransfer {
             request_type: request.request_type,
             request: request.request,
@@ -128,7 +131,11 @@ impl LinuxDeviceHandle {
             index: request.index,
             length: request.length,
             timeout: timeout_ms,
-            data: if data.is_empty() { std::ptr::null_mut() } else { data.as_mut_ptr().cast() },
+            data: if data.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                data.as_mut_ptr().cast()
+            },
         };
         // SAFETY: self._file is an owned, live USBFS descriptor. transfer has
         // the kernel UAPI repr(C) layout, and data remains exclusively borrowed
@@ -165,11 +172,18 @@ impl LinuxDeviceHandle {
 
     /// Selects a configuration and commits local state only after USBFS succeeds.
     pub fn set_configuration(&self, model: &ConfigurationModel<'_>) -> Result<(), UsbError> {
-        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.set_configuration(model)?;
         let mut value = libc::c_uint::from(model.descriptor.configuration_value);
-        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_SETCONFIGURATION, &mut value)?;
+        ioctl_with_pointer(
+            self._file.as_raw_fd(),
+            USBDEVFS_SETCONFIGURATION,
+            &mut value,
+        )?;
         *state = candidate;
         Ok(())
     }
@@ -195,7 +209,11 @@ impl LinuxDeviceHandle {
         let mut candidate = state.clone();
         candidate.claim_interface(model, interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
-        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_CLAIMINTERFACE, &mut number)?;
+        ioctl_with_pointer(
+            self._file.as_raw_fd(),
+            USBDEVFS_CLAIMINTERFACE,
+            &mut number,
+        )?;
         *state = candidate;
         Ok(())
     }
@@ -225,7 +243,11 @@ impl LinuxDeviceHandle {
         let mut candidate = state.clone();
         candidate.release_interface(interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
-        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_RELEASEINTERFACE, &mut number)?;
+        ioctl_with_pointer(
+            self._file.as_raw_fd(),
+            USBDEVFS_RELEASEINTERFACE,
+            &mut number,
+        )?;
         *state = candidate;
         Ok(())
     }
@@ -254,13 +276,7 @@ fn ioctl_with_pointer<T>(
 ) -> Result<(), UsbError> {
     // SAFETY: the pointer is valid and properly aligned for T for the duration
     // of the synchronous ioctl. The request code encodes the matching UAPI size.
-    let result = unsafe {
-        libc::ioctl(
-            fd,
-            request,
-            (argument as *mut T).cast::<libc::c_void>(),
-        )
-    };
+    let result = unsafe { libc::ioctl(fd, request, (argument as *mut T).cast::<libc::c_void>()) };
     ioctl_result(result, 0).map(|_| ())
 }
 
@@ -298,7 +314,9 @@ fn map_errno(error: io::Error) -> UsbError {
 
 #[cfg(test)]
 mod tests {
-    use super::{map_errno, ControlRequest, LinuxDeviceHandle, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN};
+    use super::{
+        map_errno, ControlRequest, LinuxDeviceHandle, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
+    };
     use nrusb_core::{ErrorKind, SessionState};
     use std::io;
 
@@ -322,13 +340,14 @@ mod tests {
             (libc::EINVAL, ErrorKind::InvalidParameter),
             (libc::ENOTTY, ErrorKind::NotSupported),
         ] {
-            assert_eq!(map_errno(io::Error::from_raw_os_error(errno)).kind(), expected);
+            assert_eq!(
+                map_errno(io::Error::from_raw_os_error(errno)).kind(),
+                expected
+            );
         }
     }
 
-    const CONFIGURATION: [u8; 18] = [
-        9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0,
-    ];
+    const CONFIGURATION: [u8; 18] = [9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0];
 
     fn test_handle(state: SessionState) -> LinuxDeviceHandle {
         LinuxDeviceHandle {
@@ -356,7 +375,10 @@ mod tests {
         let request = ControlRequest::new(USB_DIRECTION_IN, 6, 0x0100, 0, 2);
         let mut buffer = [0_u8; 1];
         assert_eq!(
-            handle.control_transfer(request, &mut buffer, 100).unwrap_err().kind(),
+            handle
+                .control_transfer(request, &mut buffer, 100)
+                .unwrap_err()
+                .kind(),
             ErrorKind::InvalidParameter
         );
     }
