@@ -225,7 +225,9 @@ impl UrbQueue {
             .get(&pointer)
             .copied()
             .ok_or_else(|| UsbError::new(ErrorKind::InvalidData))?;
-        let transfer = self.transfers.get(&id)
+        let transfer = self
+            .transfers
+            .get(&id)
             .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
         let expected = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
         if expected != pointer
@@ -774,5 +776,4 @@ mod tests {
             ErrorKind::InvalidData
         );
     }
-
 }
