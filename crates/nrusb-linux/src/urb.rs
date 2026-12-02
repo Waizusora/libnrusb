@@ -1,14 +1,17 @@
 //! Owned USBFS asynchronous-transfer state and URB ABI foundation.
 //!
-//! This module deliberately does not submit ioctls yet. It establishes the
-//! memory ownership and transfer-state rules used by the native submit/reap
-//! implementation in a later stage.
+//! This module owns USBFS asynchronous URBs and implements the native ioctl
+//! boundary. Device-handle integration and hardware validation are tracked separately.
 
 use std::collections::HashMap;
 use std::mem::size_of;
+use std::io;
+use std::os::fd::RawFd;
 use std::pin::Pin;
 
 use nrusb_core::{EndpointTransferType, ErrorKind, UsbError};
+
+#![allow(unsafe_code)]
 
 /// Opaque identity for one asynchronous transfer owned by a USBFS queue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -125,6 +128,7 @@ impl OwnedUrb {
 pub struct UrbQueue {
     next_id: u64,
     transfers: HashMap<UrbId, OwnedUrb>,
+    pointer_index: HashMap<usize, UrbId>,
 }
 
 impl UrbQueue {
@@ -134,6 +138,7 @@ impl UrbQueue {
         Self {
             next_id: 1,
             transfers: HashMap::new(),
+            pointer_index: HashMap::new(),
         }
     }
 
@@ -158,9 +163,91 @@ impl UrbQueue {
             .checked_add(1)
             .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
         let transfer = OwnedUrb::new(endpoint, transfer_type, buffer)?;
+        let urb_address = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
         self.transfers.insert(id, transfer);
+        self.pointer_index.insert(urb_address, id);
         self.next_id = next_id;
         Ok(id)
+    }
+
+    /// Submits a prepared URB through an injectable native-call boundary.
+    /// The queue commits Submitted only after the syscall callback succeeds.
+    /// On failure, the never-submitted entry is removed and its memory released.
+    pub fn submit_with<F>(&mut self, id: UrbId, submit: F) -> Result<(), UsbError>
+    where
+        F: FnOnce(usize) -> io::Result<()>,
+    {
+        let transfer = self.transfers.get(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        if transfer.state != UrbState::Prepared {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        let pointer = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
+        if let Err(error) = submit(pointer) {
+            self.remove_transfer(id);
+            return Err(map_io_error(error));
+        }
+        self.mark_submitted(id)
+    }
+
+    /// Cancels a submitted URB through an injectable native-call boundary.
+    /// A successful discard is nonterminal; ownership remains until reap.
+    pub fn cancel_with<F>(&mut self, id: UrbId, cancel: F) -> Result<(), UsbError>
+    where
+        F: FnOnce(usize) -> io::Result<()>,
+    {
+        let transfer = self.transfers.get(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        if transfer.state != UrbState::Submitted {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        let pointer = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
+        cancel(pointer).map_err(map_io_error)?;
+        self.request_cancel(id)
+    }
+
+    /// Reaps one completion through an injectable nonblocking native-call boundary.
+    /// The returned pointer is checked against the owned pointer index before
+    /// any descriptor field is read.
+    pub fn reap_with<F>(&mut self, reap: F) -> Result<Option<UrbCompletion>, UsbError>
+    where
+        F: FnOnce() -> io::Result<Option<usize>>,
+    {
+        let Some(pointer) = reap().map_err(map_io_error)? else { return Ok(None); };
+        let id = self.pointer_index.get(&pointer).copied()
+            .ok_or_else(|| UsbError::new(ErrorKind::InvalidData))?;
+        let transfer = self.transfers.get(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
+        let expected = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
+        if expected != pointer || !matches!(transfer.state, UrbState::Submitted | UrbState::CancellationRequested) {
+            return Err(UsbError::new(ErrorKind::InvalidData));
+        }
+        // SAFETY: the pointer was matched to a pinned URB owned by this queue;
+        // REAPURBNDELAY returned it, so the kernel has relinquished ownership.
+        let native = unsafe { &*(pointer as *const UsbDevFsUrb) };
+        self.complete(id, native.status, native.actual_length).map(Some)
+    }
+
+    /// Calls USBDEVFS_SUBMITURB for a prepared transfer.
+    pub fn submit(&mut self, fd: RawFd, id: UrbId) -> Result<(), UsbError> {
+        self.submit_with(id, |pointer| ioctl_submit(fd, pointer))
+    }
+
+    /// Calls USBDEVFS_DISCARDURB for a submitted transfer.
+    pub fn cancel(&mut self, fd: RawFd, id: UrbId) -> Result<(), UsbError> {
+        self.cancel_with(id, |pointer| ioctl_discard(fd, pointer))
+    }
+
+    /// Calls USBDEVFS_REAPURBNDELAY and returns one completion, if available.
+    pub fn reap_nonblocking(&mut self, fd: RawFd) -> Result<Option<UrbCompletion>, UsbError> {
+        self.reap_with(|| ioctl_reap_nonblocking(fd))
+    }
+
+    fn remove_transfer(&mut self, id: UrbId) {
+        if let Some(transfer) = self.transfers.remove(&id) {
+            let pointer = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
+            self.pointer_index.remove(&pointer);
+        }
     }
 
     /// Marks a prepared transfer as accepted by USBDEVFS_SUBMITURB.
@@ -219,7 +306,7 @@ impl UrbQueue {
             _ => {
                 // REAPURB has already returned ownership to userspace. Even a
                 // malformed completion must retire the entry and release it.
-                self.transfers.remove(&id);
+                self.remove_transfer(id);
                 return Err(UsbError::new(ErrorKind::InvalidData));
             }
         };
@@ -228,6 +315,8 @@ impl UrbQueue {
             .transfers
             .remove(&id)
             .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
+        let pointer = transfer.urb.as_ref().get_ref() as *const UsbDevFsUrb as usize;
+        self.pointer_index.remove(&pointer);
         let cancellation_requested = transfer.state == UrbState::CancellationRequested;
         let result = if status == 0 {
             Ok(actual_length)
@@ -294,6 +383,56 @@ fn validate_endpoint(endpoint: u8, transfer_type: EndpointTransferType) -> Resul
         return Err(UsbError::new(ErrorKind::NotSupported));
     }
     Ok(())
+}
+
+fn map_io_error(error: io::Error) -> UsbError {
+    let kind = match error.raw_os_error() {
+        Some(libc::EAGAIN) => ErrorKind::Busy,
+        Some(libc::ENODEV) | Some(libc::ESHUTDOWN) => ErrorKind::NoDevice,
+        Some(libc::EACCES) | Some(libc::EPERM) => ErrorKind::AccessDenied,
+        Some(libc::EINVAL) => ErrorKind::InvalidParameter,
+        Some(libc::ENOENT) => ErrorKind::NotFound,
+        Some(libc::EBUSY) => ErrorKind::Busy,
+        _ => ErrorKind::Io,
+    };
+    UsbError::new(kind)
+}
+
+const fn ioctl_code(direction: u32, number: u32, size: usize) -> libc::c_ulong {
+    ((direction << 30) | ((b'U' as u32) << 8) | number | ((size as u32) << 16)) as libc::c_ulong
+}
+
+const USBDEVFS_SUBMITURB: libc::c_ulong = ioctl_code(2, 10, size_of::<UsbDevFsUrb>());
+const USBDEVFS_DISCARDURB: libc::c_ulong = ioctl_code(0, 11, 0);
+const USBDEVFS_REAPURBNDELAY: libc::c_ulong = ioctl_code(1, 13, size_of::<usize>());
+
+fn ioctl_submit(fd: RawFd, pointer: usize) -> io::Result<()> {
+    // SAFETY: pointer references a pinned queue-owned UAPI descriptor.
+    let result = unsafe { libc::ioctl(fd, USBDEVFS_SUBMITURB, pointer as *mut libc::c_void) };
+    ioctl_status(result)
+}
+
+fn ioctl_discard(fd: RawFd, pointer: usize) -> io::Result<()> {
+    // SAFETY: pointer references a submitted, pinned queue-owned UAPI descriptor.
+    let result = unsafe { libc::ioctl(fd, USBDEVFS_DISCARDURB, pointer as *mut libc::c_void) };
+    ioctl_status(result)
+}
+
+fn ioctl_reap_nonblocking(fd: RawFd) -> io::Result<Option<usize>> {
+    let mut completed: *mut libc::c_void = std::ptr::null_mut();
+    // SAFETY: the kernel writes one returned URB pointer into this valid output slot.
+    let result = unsafe { libc::ioctl(fd, USBDEVFS_REAPURBNDELAY, &mut completed) };
+    if result < 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::EAGAIN) { return Ok(None); }
+        return Err(error);
+    }
+    if completed.is_null() { return Err(io::Error::from_raw_os_error(libc::EINVAL)); }
+    Ok(Some(completed as usize))
+}
+
+fn ioctl_status(result: libc::c_int) -> io::Result<()> {
+    if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn map_urb_status(status: i32) -> UsbError {
