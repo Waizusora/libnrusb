@@ -48,11 +48,23 @@ pub struct UrbCompletion {
     pub data: Vec<u8>,
 }
 
+/// Safe description of a prepared native URB request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UrbRequestInfo {
+    /// Endpoint address including its direction bit.
+    pub endpoint: u8,
+    /// Bulk or interrupt transfer type encoded in the native URB.
+    pub transfer_type: EndpointTransferType,
+    /// Requested buffer length in bytes.
+    pub buffer_length: usize,
+}
+
 /// Owns all userspace memory associated with one USBFS asynchronous URB.
 ///
 /// The URB descriptor and data buffer are separately heap allocated. Moving
 /// this owner or storing it in a hash map therefore does not move either
 /// allocation while the kernel may retain their addresses.
+#[derive(Debug)]
 struct OwnedUrb {
     state: UrbState,
     buffer: Box<[u8]>,
