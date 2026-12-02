@@ -86,6 +86,15 @@ returned to the caller. The narrow ioctl module is the only location permitting
 unsafe code; buffers and UAPI structures remain alive for each synchronous
 syscall. Native errno values are translated into portable `ErrorKind` values.
 
+Stage 8 adds live configuration descriptor retrieval using a two-request
+GET_DESCRIPTOR sequence. The backend fetches and validates the nine-byte
+configuration header, bounds the descriptor index using the enumeration
+snapshot's configuration count, then fetches exactly wTotalLength bytes.
+The complete descriptor hierarchy is parsed before the raw descriptor bytes
+are returned. The two requests are serialized under the handle mutex.
+A separate verification operation compares the live device descriptor with
+the sysfs enumeration snapshot and reports mismatches as InvalidData.
+
 Bulk, interrupt, isochronous, asynchronous URB, hotplug/event handling, explicit
 kernel-driver management, and orderly fallible close are not implemented. The
 backend remains experimental and is not integrated into the stable public
