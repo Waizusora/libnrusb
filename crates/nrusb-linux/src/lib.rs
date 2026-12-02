@@ -2,7 +2,8 @@
 //!
 //! This crate implements sysfs-based enumeration, owned USBFS handles, and
 //! synchronous control, bulk, interrupt, configuration, and interface operations.
-//! Isochronous transfers and native asynchronous URB submission are not implemented.
+//! Native USBFS URB submit, cancel, and nonblocking reap primitives are available;
+//! device-handle integration and isochronous transfers remain unimplemented.
 
 #![cfg(target_os = "linux")]
 #![deny(unsafe_code)]
