@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-mod usbfs;
 pub mod urb;
+mod usbfs;
 
 pub use urb::{usbfs_urb_abi_size, UrbCompletion, UrbId, UrbQueue, UrbRequestInfo, UrbState};
 
