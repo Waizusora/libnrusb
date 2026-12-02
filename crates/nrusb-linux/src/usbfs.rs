@@ -10,8 +10,8 @@ use std::mem::size_of;
 use std::os::fd::AsRawFd;
 
 use nrusb_core::{
-    parse_device_descriptor, ConfigurationModel, DeviceDescriptor, ErrorKind, SessionState,
-    UsbError, DEVICE_DESCRIPTOR_LENGTH,
+    parse_device_descriptor, ConfigurationModel, DeviceDescriptor, ErrorKind, UsbError,
+    DEVICE_DESCRIPTOR_LENGTH,
 };
 
 use super::LinuxDeviceHandle;
