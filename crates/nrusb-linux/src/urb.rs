@@ -504,7 +504,8 @@ mod tests {
             queue.complete(id, 0, 5).unwrap_err().kind(),
             ErrorKind::InvalidData
         );
-        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+        assert_eq!(queue.state(id), None);
+        assert_eq!(queue.pending_count(), 0);
     }
 
     #[test]
