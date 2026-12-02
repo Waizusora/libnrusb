@@ -1,0 +1,326 @@
+//! Safe USBFS control and interface operations over an owned device handle.
+//!
+//! The ioctl ABI definitions are private. Unsafe code is limited to the syscall
+//! boundary; callers interact with validated Rust values and slices.
+
+use std::io;
+use std::mem::size_of;
+use std::os::fd::AsRawFd;
+
+use nrusb_core::{
+    parse_device_descriptor, ConfigurationModel, DeviceDescriptor, ErrorKind, SessionState,
+    UsbError, DEVICE_DESCRIPTOR_LENGTH,
+};
+
+use super::LinuxDeviceHandle;
+
+const IOC_NRBITS: u32 = 8;
+const IOC_TYPEBITS: u32 = 8;
+const IOC_SIZEBITS: u32 = 14;
+const IOC_NRSHIFT: u32 = 0;
+const IOC_TYPESHIFT: u32 = IOC_NRSHIFT + IOC_NRBITS;
+const IOC_SIZESHIFT: u32 = IOC_TYPESHIFT + IOC_TYPEBITS;
+const IOC_DIRSHIFT: u32 = IOC_SIZESHIFT + IOC_SIZEBITS;
+const IOC_READ: u32 = 2;
+const IOC_WRITE: u32 = 1;
+const USBDEVFS_TYPE: u32 = b'U' as u32;
+
+const fn ioc(direction: u32, number: u32, size: usize) -> libc::c_ulong {
+    ((direction << IOC_DIRSHIFT)
+        | (USBDEVFS_TYPE << IOC_TYPESHIFT)
+        | (number << IOC_NRSHIFT)
+        | ((size as u32) << IOC_SIZESHIFT)) as libc::c_ulong
+}
+
+const fn ior<T>(number: u32) -> libc::c_ulong {
+    ioc(IOC_READ, number, size_of::<T>())
+}
+
+const fn iowr<T>(number: u32) -> libc::c_ulong {
+    ioc(IOC_READ | IOC_WRITE, number, size_of::<T>())
+}
+
+#[repr(C)]
+struct UsbDevFsControlTransfer {
+    request_type: u8,
+    request: u8,
+    value: u16,
+    index: u16,
+    length: u16,
+    timeout: u32,
+    data: *mut libc::c_void,
+}
+
+#[repr(C)]
+struct UsbDevFsSetInterface {
+    interface: libc::c_uint,
+    alternate_setting: libc::c_uint,
+}
+
+const USBDEVFS_CONTROL: libc::c_ulong = iowr::<UsbDevFsControlTransfer>(0);
+const USBDEVFS_SETINTERFACE: libc::c_ulong = ior::<UsbDevFsSetInterface>(4);
+const USBDEVFS_SETCONFIGURATION: libc::c_ulong = ior::<libc::c_uint>(5);
+const USBDEVFS_CLAIMINTERFACE: libc::c_ulong = ior::<libc::c_uint>(15);
+const USBDEVFS_RELEASEINTERFACE: libc::c_ulong = ior::<libc::c_uint>(16);
+
+/// USB device-to-host direction bit in bmRequestType.
+pub const USB_DIRECTION_IN: u8 = 0x80;
+/// Standard USB GET_DESCRIPTOR request code.
+pub const USB_REQUEST_GET_DESCRIPTOR: u8 = 0x06;
+/// Device descriptor type used by GET_DESCRIPTOR.
+pub const USB_DESCRIPTOR_DEVICE: u8 = 0x01;
+
+/// Setup fields for one synchronous USB control transfer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ControlRequest {
+    /// bmRequestType, including direction, type, and recipient.
+    pub request_type: u8,
+    /// bRequest value.
+    pub request: u8,
+    /// Little-endian USB wValue represented as a host integer.
+    pub value: u16,
+    /// Little-endian USB wIndex represented as a host integer.
+    pub index: u16,
+    /// Expected data-stage length in bytes.
+    pub length: u16,
+}
+
+impl ControlRequest {
+    /// Creates a control request setup.
+    #[must_use]
+    pub const fn new(
+        request_type: u8,
+        request: u8,
+        value: u16,
+        index: u16,
+        length: u16,
+    ) -> Self {
+        Self { request_type, request, value, index, length }
+    }
+}
+
+impl LinuxDeviceHandle {
+    /// Executes a synchronous USB control transfer.
+    ///
+    /// The buffer length must equal wLength. For IN requests, returned bytes
+    /// are written into the buffer. For OUT requests, the buffer supplies the
+    /// data stage. The return value is the actual number of transferred bytes;
+    /// short control transfers are reported rather than silently padded.
+    ///
+    /// Operations on a handle are serialized with configuration and interface
+    /// state transitions. The timeout is passed to USBFS unchanged.
+    pub fn control_transfer(
+        &self,
+        request: ControlRequest,
+        data: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<usize, UsbError> {
+        if data.len() != usize::from(request.length) {
+            return Err(UsbError::new(ErrorKind::InvalidParameter));
+        }
+        let _state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut transfer = UsbDevFsControlTransfer {
+            request_type: request.request_type,
+            request: request.request,
+            value: request.value,
+            index: request.index,
+            length: request.length,
+            timeout: timeout_ms,
+            data: if data.is_empty() { std::ptr::null_mut() } else { data.as_mut_ptr().cast() },
+        };
+        // SAFETY: self._file is an owned, live USBFS descriptor. transfer has
+        // the kernel UAPI repr(C) layout, and data remains exclusively borrowed
+        // and valid for the complete synchronous ioctl call.
+        let result = unsafe {
+            libc::ioctl(
+                self._file.as_raw_fd(),
+                USBDEVFS_CONTROL,
+                (&mut transfer as *mut UsbDevFsControlTransfer).cast::<libc::c_void>(),
+            )
+        };
+        ioctl_result(result, data.len())
+    }
+
+    /// Retrieves and parses the device descriptor from the physical device.
+    ///
+    /// This issues the standard device-recipient GET_DESCRIPTOR request over
+    /// the default control pipe; it does not reuse the sysfs enumeration copy.
+    pub fn read_device_descriptor(&self, timeout_ms: u32) -> Result<DeviceDescriptor, UsbError> {
+        let mut bytes = [0_u8; DEVICE_DESCRIPTOR_LENGTH];
+        let request = ControlRequest::new(
+            USB_DIRECTION_IN,
+            USB_REQUEST_GET_DESCRIPTOR,
+            u16::from(USB_DESCRIPTOR_DEVICE) << 8,
+            0,
+            DEVICE_DESCRIPTOR_LENGTH as u16,
+        );
+        let transferred = self.control_transfer(request, &mut bytes, timeout_ms)?;
+        if transferred != bytes.len() {
+            return Err(UsbError::new(ErrorKind::InvalidData));
+        }
+        parse_device_descriptor(&bytes).map_err(|_| UsbError::new(ErrorKind::InvalidData))
+    }
+
+    /// Selects a configuration and commits local state only after USBFS succeeds.
+    pub fn set_configuration(&self, model: &ConfigurationModel<'_>) -> Result<(), UsbError> {
+        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut candidate = state.clone();
+        candidate.set_configuration(model)?;
+        let mut value = libc::c_uint::from(model.descriptor.configuration_value);
+        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_SETCONFIGURATION, &mut value)?;
+        *state = candidate;
+        Ok(())
+    }
+
+    /// Clears the active configuration and commits only after USBFS succeeds.
+    pub fn clear_configuration(&self) -> Result<(), UsbError> {
+        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut candidate = state.clone();
+        candidate.clear_configuration()?;
+        let mut value: libc::c_uint = 0;
+        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_SETCONFIGURATION, &mut value)?;
+        *state = candidate;
+        Ok(())
+    }
+
+    /// Claims an interface without detaching a kernel driver.
+    pub fn claim_interface(
+        &self,
+        model: &ConfigurationModel<'_>,
+        interface_number: u8,
+    ) -> Result<(), UsbError> {
+        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut candidate = state.clone();
+        candidate.claim_interface(model, interface_number)?;
+        let mut number = libc::c_uint::from(interface_number);
+        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_CLAIMINTERFACE, &mut number)?;
+        *state = candidate;
+        Ok(())
+    }
+
+    /// Selects an alternate setting on an interface claimed by this handle.
+    pub fn set_alternate_setting(
+        &self,
+        model: &ConfigurationModel<'_>,
+        interface_number: u8,
+        alternate_setting: u8,
+    ) -> Result<(), UsbError> {
+        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut candidate = state.clone();
+        candidate.set_alternate_setting(model, interface_number, alternate_setting)?;
+        let mut setting = UsbDevFsSetInterface {
+            interface: libc::c_uint::from(interface_number),
+            alternate_setting: libc::c_uint::from(alternate_setting),
+        };
+        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_SETINTERFACE, &mut setting)?;
+        *state = candidate;
+        Ok(())
+    }
+
+    /// Releases an interface and retains the claim record if USBFS fails.
+    pub fn release_interface(&self, interface_number: u8) -> Result<(), UsbError> {
+        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut candidate = state.clone();
+        candidate.release_interface(interface_number)?;
+        let mut number = libc::c_uint::from(interface_number);
+        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_RELEASEINTERFACE, &mut number)?;
+        *state = candidate;
+        Ok(())
+    }
+
+    /// Returns the number of interfaces currently claimed by this handle.
+    pub fn claimed_interface_count(&self) -> Result<usize, UsbError> {
+        self.session
+            .lock()
+            .map(|state| state.claimed_interface_count())
+            .map_err(|_| UsbError::new(ErrorKind::Backend))
+    }
+
+    /// Returns the currently selected configuration value.
+    pub fn active_configuration(&self) -> Result<Option<u8>, UsbError> {
+        self.session
+            .lock()
+            .map(|state| state.active_configuration())
+            .map_err(|_| UsbError::new(ErrorKind::Backend))
+    }
+}
+
+fn ioctl_with_pointer<T>(
+    fd: libc::c_int,
+    request: libc::c_ulong,
+    argument: &mut T,
+) -> Result<(), UsbError> {
+    // SAFETY: the pointer is valid and properly aligned for T for the duration
+    // of the synchronous ioctl. The request code encodes the matching UAPI size.
+    let result = unsafe {
+        libc::ioctl(
+            fd,
+            request,
+            (argument as *mut T).cast::<libc::c_void>(),
+        )
+    };
+    ioctl_result(result, 0).map(|_| ())
+}
+
+fn ioctl_result(result: libc::c_int, maximum: usize) -> Result<usize, UsbError> {
+    if result < 0 {
+        return Err(map_errno(io::Error::last_os_error()));
+    }
+    let transferred = usize::try_from(result).map_err(|_| UsbError::new(ErrorKind::InvalidData))?;
+    if transferred > maximum {
+        return Err(UsbError::new(ErrorKind::InvalidData));
+    }
+    Ok(transferred)
+}
+
+fn map_errno(error: io::Error) -> UsbError {
+    let kind = match error.raw_os_error() {
+        Some(libc::ENODEV) | Some(libc::ESHUTDOWN) => ErrorKind::NoDevice,
+        Some(libc::EACCES) | Some(libc::EPERM) => ErrorKind::AccessDenied,
+        Some(libc::EBUSY) => ErrorKind::Busy,
+        Some(libc::ETIMEDOUT) => ErrorKind::Timeout,
+        Some(libc::EPIPE) => ErrorKind::Pipe,
+        Some(libc::EINVAL) => ErrorKind::InvalidParameter,
+        Some(libc::ENOTTY) | Some(libc::EOPNOTSUPP) => ErrorKind::NotSupported,
+        _ => match error.kind() {
+            io::ErrorKind::PermissionDenied => ErrorKind::AccessDenied,
+            io::ErrorKind::NotFound => ErrorKind::NoDevice,
+            io::ErrorKind::WouldBlock => ErrorKind::Busy,
+            io::ErrorKind::TimedOut => ErrorKind::Timeout,
+            io::ErrorKind::InvalidInput => ErrorKind::InvalidParameter,
+            _ => ErrorKind::Io,
+        },
+    };
+    UsbError::new(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{map_errno, ControlRequest, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN};
+    use nrusb_core::ErrorKind;
+    use std::io;
+
+    #[test]
+    fn control_request_preserves_usb_setup_fields() {
+        let request = ControlRequest::new(USB_DIRECTION_IN, 6, 0x0100, 0, 18);
+        assert_eq!(request.request_type, 0x80);
+        assert_eq!(request.request, 6);
+        assert_eq!(request.value, u16::from(USB_DESCRIPTOR_DEVICE) << 8);
+        assert_eq!(request.length, 18);
+    }
+
+    #[test]
+    fn maps_usbfs_errno_categories() {
+        for (errno, expected) in [
+            (libc::ENODEV, ErrorKind::NoDevice),
+            (libc::EACCES, ErrorKind::AccessDenied),
+            (libc::EBUSY, ErrorKind::Busy),
+            (libc::ETIMEDOUT, ErrorKind::Timeout),
+            (libc::EPIPE, ErrorKind::Pipe),
+            (libc::EINVAL, ErrorKind::InvalidParameter),
+            (libc::ENOTTY, ErrorKind::NotSupported),
+        ] {
+            assert_eq!(map_errno(io::Error::from_raw_os_error(errno)).kind(), expected);
+        }
+    }
+}
