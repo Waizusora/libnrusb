@@ -15,7 +15,7 @@
 - Public facade: ergonomic Rust API and stable user-facing types.
 - Core: device identity, descriptors' common model, errors, and backend traits.
 - Protocol modules: descriptor decoding and transfer representation.
-- Backends: experimental Linux USBFS discovery/open prototype, Android USB Host integration, and later other OS APIs.
+- Backends: experimental Linux USBFS discovery/open and synchronous control/interface prototype, Android USB Host integration, and later other OS APIs.
 - Test infrastructure: deterministic unit tests, fuzzing, backend integration tests, differential comparison, and physical-device validation.
 
 ## Descriptor and configuration model
@@ -27,6 +27,8 @@ The model is backend-independent and owns its collections while opaque descripto
 ## Device session state
 
 The core provides a backend-independent session state machine for configuration selection, interface claims, alternate settings, orderly close, and disconnect invalidation. It records transitions only; it does not issue control requests or acquire operating-system resources. A backend performs the native operation first and commits the corresponding state transition only after success. Exclusive mutable access serializes transitions in the basic model; shared or asynchronous backends must provide synchronization and terminal-completion rules.
+
+The Linux USBFS prototype holds a per-handle mutex across each synchronous control or interface operation. Candidate session state is validated before the ioctl and committed only after native success. Its unsafe syscall boundary is isolated in the Linux backend crate.
 
 ## Backend boundary
 
