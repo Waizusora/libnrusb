@@ -114,6 +114,17 @@ and interface/configuration changes. A stalled transfer remains a `Pipe` error;
 callers may explicitly clear the halt and retry. The backend does not retry
 implicitly because replaying an OUT transfer may duplicate device-side effects.
 
+Stage 12 introduces the experimental asynchronous URB ownership foundation.
+Prepared requests use separately heap-owned URB descriptors and data buffers;
+their addresses remain stable when queue entries move or the queue grows. Only
+bulk and interrupt endpoints are accepted in this foundation. Submission and
+cancellation are represented as explicit state transitions, and a cancellation
+request does not release the URB or buffer. Ownership ends only after a
+completion has been reaped. A reaped completion is retired exactly once, even
+when its reported actual length is malformed. Native SUBMITURB, DISCARDURB,
+and REAPURBNDELAY calls are deliberately deferred; this stage does not yet
+perform asynchronous I/O.
+
 Stage 8 adds live configuration descriptor retrieval using a two-request
 GET_DESCRIPTOR sequence. The backend fetches and validates the nine-byte
 configuration header, bounds the descriptor index using the enumeration
