@@ -73,6 +73,7 @@ const USBDEVFS_SETINTERFACE: libc::c_ulong = ior::<UsbDevFsSetInterface>(4);
 const USBDEVFS_SETCONFIGURATION: libc::c_ulong = ior::<libc::c_uint>(5);
 const USBDEVFS_CLAIMINTERFACE: libc::c_ulong = ior::<libc::c_uint>(15);
 const USBDEVFS_RELEASEINTERFACE: libc::c_ulong = ior::<libc::c_uint>(16);
+const USBDEVFS_CLEAR_HALT: libc::c_ulong = ior::<libc::c_uint>(21);
 
 /// USB device-to-host direction bit in bmRequestType.
 pub const USB_DIRECTION_IN: u8 = 0x80;
@@ -395,6 +396,26 @@ impl LinuxDeviceHandle {
         )
     }
 
+    /// Clears a stalled bulk or interrupt endpoint and resets its data toggle.
+    ///
+    /// The endpoint must belong to the selected alternate setting of the
+    /// specified interface, and that interface must be claimed by this handle.
+    /// This uses USBDEVFS_CLEAR_HALT rather than a control request so the
+    /// kernel's endpoint-toggle bookkeeping remains synchronized.
+    pub fn clear_halt(
+        &self,
+        interface_number: u8,
+        endpoint_address: u8,
+    ) -> Result<(), UsbError> {
+        endpoint_operation_locked(
+            &self.session,
+            &self.active_endpoints,
+            interface_number,
+            endpoint_address,
+            || usbfs_clear_halt(self._file.as_raw_fd(), endpoint_address),
+        )
+    }
+
     /// Returns the number of interfaces currently claimed by this handle.
     pub fn claimed_interface_count(&self) -> Result<usize, UsbError> {
         self.session
@@ -457,6 +478,65 @@ where
     )
 }
 
+fn endpoint_operation_locked<F>(
+    session: &std::sync::Mutex<nrusb_core::SessionState>,
+    active_endpoints: &std::sync::Mutex<Option<Vec<ActiveEndpoint>>>,
+    interface_number: u8,
+    endpoint_address: u8,
+    operation: F,
+) -> Result<(), UsbError>
+where
+    F: FnOnce() -> Result<(), UsbError>,
+{
+    let state = session
+        .lock()
+        .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+    let endpoints = active_endpoints
+        .lock()
+        .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+    let endpoints = endpoints
+        .as_deref()
+        .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
+    endpoint_operation_with(&state, endpoints, interface_number, endpoint_address, operation)
+}
+
+fn endpoint_operation_with<F>(
+    state: &nrusb_core::SessionState,
+    endpoints: &[ActiveEndpoint],
+    interface_number: u8,
+    endpoint_address: u8,
+    operation: F,
+) -> Result<(), UsbError>
+where
+    F: FnOnce() -> Result<(), UsbError>,
+{
+    let active_alternate = match state.phase() {
+        SessionPhase::Open => state
+            .active_alternate_setting(interface_number)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?,
+        SessionPhase::Disconnected => return Err(UsbError::new(ErrorKind::NoDevice)),
+        SessionPhase::Closing | SessionPhase::Closed => {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+    };
+    validate_endpoint_address(endpoint_address)?;
+    let endpoint = endpoints
+        .iter()
+        .find(|endpoint| {
+            endpoint.interface_number == interface_number
+                && endpoint.alternate_setting == active_alternate
+                && endpoint.address == endpoint_address
+        })
+        .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+    if !matches!(
+        endpoint.transfer_type,
+        EndpointTransferType::Bulk | EndpointTransferType::Interrupt
+    ) {
+        return Err(UsbError::new(ErrorKind::InvalidParameter));
+    }
+    operation()
+}
+
 fn endpoint_transfer_with<F>(
     state: &nrusb_core::SessionState,
     endpoints: &[ActiveEndpoint],
@@ -487,6 +567,13 @@ where
     transfer()
 }
 
+fn validate_endpoint_address(endpoint_address: u8) -> Result<(), UsbError> {
+    if endpoint_address & 0x70 != 0 || endpoint_address & 0x0f == 0 {
+        return Err(UsbError::new(ErrorKind::InvalidParameter));
+    }
+    Ok(())
+}
+
 fn validate_endpoint(
     endpoints: &[ActiveEndpoint],
     interface_number: u8,
@@ -494,9 +581,7 @@ fn validate_endpoint(
     endpoint_address: u8,
     expected_type: EndpointTransferType,
 ) -> Result<(), UsbError> {
-    if endpoint_address & 0x70 != 0 || endpoint_address & 0x0f == 0 {
-        return Err(UsbError::new(ErrorKind::InvalidParameter));
-    }
+    validate_endpoint_address(endpoint_address)?;
     let endpoint = endpoints
         .iter()
         .find(|endpoint| {
@@ -550,8 +635,7 @@ fn usbfs_bulk_transfer_with<F>(
 where
     F: FnOnce(&mut UsbDevFsBulkTransfer) -> io::Result<usize>,
 {
-    let length = libc::c_uint::try_from(data.len())
-        .map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
+    let length = validate_transfer_length(data.len())?;
     let mut transfer = UsbDevFsBulkTransfer {
         endpoint: libc::c_uint::from(endpoint_address),
         length,
@@ -567,6 +651,41 @@ where
         return Err(UsbError::new(ErrorKind::InvalidData));
     }
     Ok(transferred)
+}
+
+fn validate_transfer_length(length: usize) -> Result<libc::c_uint, UsbError> {
+    libc::c_uint::try_from(length).map_err(|_| UsbError::new(ErrorKind::InvalidParameter))
+}
+
+fn usbfs_clear_halt(
+    fd: libc::c_int,
+    endpoint_address: u8,
+) -> Result<(), UsbError> {
+    usbfs_clear_halt_with(endpoint_address, |endpoint| {
+        // SAFETY: endpoint is a valid pointer to the unsigned-int argument
+        // required by USBDEVFS_CLEAR_HALT for the duration of the ioctl.
+        let result = unsafe {
+            libc::ioctl(
+                fd,
+                USBDEVFS_CLEAR_HALT,
+                (endpoint as *mut libc::c_uint).cast::<libc::c_void>(),
+            )
+        };
+        if result < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+fn usbfs_clear_halt_with<F>(endpoint_address: u8, ioctl: F) -> Result<(), UsbError>
+where
+    F: FnOnce(&mut libc::c_uint) -> io::Result<()>,
+{
+    validate_endpoint_address(endpoint_address)?;
+    let mut endpoint = libc::c_uint::from(endpoint_address);
+    ioctl(&mut endpoint).map_err(map_errno)
 }
 
 fn verify_device_descriptor_match(
@@ -679,9 +798,11 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        endpoint_transfer_locked, endpoint_transfer_with, ioctl_result, map_errno,
-        read_configuration_descriptor_with, usbfs_bulk_transfer_with, validate_endpoint,
-        verify_device_descriptor_match, ActiveEndpoint, ControlRequest, LinuxDeviceHandle,
+        endpoint_operation_locked, endpoint_operation_with, endpoint_transfer_locked,
+        endpoint_transfer_with, ioctl_result, map_errno, read_configuration_descriptor_with,
+        usbfs_bulk_transfer_with, usbfs_clear_halt_with, validate_endpoint,
+        validate_transfer_length, verify_device_descriptor_match, ActiveEndpoint, ControlRequest,
+        LinuxDeviceHandle, USBDEVFS_CLEAR_HALT,
         USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
     use nrusb_core::{EndpointTransferType, ErrorKind, SessionState};
@@ -841,6 +962,131 @@ mod tests {
         let mut data = [0_u8; 8];
         let error = usbfs_bulk_transfer_with(0x81, &mut data, 100, |_| Ok(9)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn validates_transfer_length_against_usbfs_unsigned_int_width() {
+        assert_eq!(validate_transfer_length(0).unwrap(), 0);
+        assert_eq!(validate_transfer_length(4096).unwrap(), 4096);
+        assert_eq!(
+            validate_transfer_length(libc::c_uint::MAX as usize).unwrap(),
+            libc::c_uint::MAX
+        );
+        if usize::BITS > libc::c_uint::BITS {
+            let too_large = (libc::c_uint::MAX as usize) + 1;
+            assert_eq!(
+                validate_transfer_length(too_large).unwrap_err().kind(),
+                ErrorKind::InvalidParameter
+            );
+        }
+    }
+
+    #[test]
+    fn injected_clear_halt_uses_usbfs_uapi_and_endpoint_address() {
+        let mut called = false;
+        usbfs_clear_halt_with(0x81, |endpoint| {
+            called = true;
+            assert_eq!(*endpoint, 0x81);
+            Ok(())
+        })
+        .unwrap();
+        assert!(called);
+        assert_eq!(USBDEVFS_CLEAR_HALT, super::ior::<libc::c_uint>(21));
+    }
+
+    #[test]
+    fn clear_halt_rejects_endpoint_zero_and_reserved_address_bits() {
+        for address in [0x00, 0x80, 0x91] {
+            assert_eq!(
+                usbfs_clear_halt_with(address, |_| Ok(())).unwrap_err().kind(),
+                ErrorKind::InvalidParameter
+            );
+        }
+    }
+
+    #[test]
+    fn clear_halt_maps_native_errors() {
+        for (errno, expected) in [
+            (libc::ENODEV, ErrorKind::NoDevice),
+            (libc::EPIPE, ErrorKind::Pipe),
+            (libc::EACCES, ErrorKind::AccessDenied),
+            (libc::EBUSY, ErrorKind::Busy),
+            (libc::EINVAL, ErrorKind::InvalidParameter),
+        ] {
+            let error = usbfs_clear_halt_with(0x81, |_| {
+                Err(io::Error::from_raw_os_error(errno))
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), expected, "errno {errno}");
+        }
+    }
+
+    #[test]
+    fn clear_halt_requires_claimed_active_bulk_or_interrupt_endpoint() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
+            .unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        let endpoints = super::endpoint_bindings(&model);
+        let mut called = false;
+        let unclaimed = endpoint_operation_with(&state, &endpoints, 0, 0x81, || {
+            called = true;
+            Ok(())
+        });
+        assert_eq!(unclaimed.unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(!called);
+
+        state.claim_interface(&model, 0).unwrap();
+        endpoint_operation_with(&state, &endpoints, 0, 0x81, || {
+            called = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(called);
+
+        let control_endpoint = [endpoint(0, 0, 0x81, EndpointTransferType::Control)];
+        let rejected = endpoint_operation_with(&state, &control_endpoint, 0, 0x81, || Ok(()));
+        assert_eq!(rejected.unwrap_err().kind(), ErrorKind::InvalidParameter);
+    }
+
+    #[test]
+    fn clear_halt_holds_session_and_endpoint_locks_until_ioctl_finishes() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
+            .unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        state.claim_interface(&model, 0).unwrap();
+        let session = std::sync::Mutex::new(state);
+        let active_endpoints = std::sync::Mutex::new(Some(super::endpoint_bindings(&model)));
+        endpoint_operation_locked(&session, &active_endpoints, 0, 0x81, || {
+            assert!(session.try_lock().is_err());
+            assert!(active_endpoints.try_lock().is_err());
+            Ok(())
+        })
+        .unwrap();
+        assert!(session.try_lock().is_ok());
+        assert!(active_endpoints.try_lock().is_ok());
+    }
+
+    #[test]
+    fn stalled_transfer_can_clear_halt_and_retry_successfully() {
+        let mut data = [0_u8; 8];
+        let first = usbfs_bulk_transfer_with(0x81, &mut data, 100, |_| {
+            Err(io::Error::from_raw_os_error(libc::EPIPE))
+        });
+        assert_eq!(first.unwrap_err().kind(), ErrorKind::Pipe);
+
+        let mut cleared = false;
+        usbfs_clear_halt_with(0x81, |endpoint| {
+            assert_eq!(*endpoint, 0x81);
+            cleared = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(cleared);
+
+        let retried = usbfs_bulk_transfer_with(0x81, &mut data, 100, |_| Ok(8)).unwrap();
+        assert_eq!(retried, 8);
     }
 
     const CONFIGURATION_WITH_BULK_ENDPOINT: [u8; 25] = [
