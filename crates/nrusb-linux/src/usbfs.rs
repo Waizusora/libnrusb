@@ -412,12 +412,7 @@ impl LinuxDeviceHandle {
             endpoint_address,
             expected_type,
         )?;
-        usbfs_bulk_transfer(
-            self._file.as_raw_fd(),
-            endpoint_address,
-            data,
-            timeout_ms,
-        )
+        usbfs_bulk_transfer(self._file.as_raw_fd(), endpoint_address, data, timeout_ms)
     }
 
     /// Returns the number of interfaces currently claimed by this handle.
@@ -482,8 +477,8 @@ fn usbfs_bulk_transfer(
     data: &mut [u8],
     timeout_ms: u32,
 ) -> Result<usize, UsbError> {
-    let length =
-        libc::c_uint::try_from(data.len()).map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
+    let length = libc::c_uint::try_from(data.len())
+        .map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
     let mut transfer = UsbDevFsBulkTransfer {
         endpoint: libc::c_uint::from(endpoint_address),
         length,
