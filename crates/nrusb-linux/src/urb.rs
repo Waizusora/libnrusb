@@ -54,7 +54,6 @@ pub struct UrbCompletion {
 /// this owner or storing it in a hash map therefore does not move either
 /// allocation while the kernel may retain their addresses.
 struct OwnedUrb {
-    id: UrbId,
     state: UrbState,
     buffer: Box<[u8]>,
     urb: Pin<Box<UsbDevFsUrb>>,
@@ -62,7 +61,6 @@ struct OwnedUrb {
 
 impl OwnedUrb {
     fn new(
-        id: UrbId,
         endpoint: u8,
         transfer_type: EndpointTransferType,
         buffer: Vec<u8>,
@@ -99,7 +97,6 @@ impl OwnedUrb {
         });
 
         Ok(Self {
-            id,
             state: UrbState::Prepared,
             buffer,
             urb,
@@ -205,10 +202,15 @@ impl UrbQueue {
             return Err(UsbError::new(ErrorKind::Busy));
         }
 
-        let actual_length = usize::try_from(actual_length)
-            .ok()
-            .filter(|length| *length <= transfer.buffer.len())
-            .ok_or_else(|| UsbError::new(ErrorKind::InvalidData))?;
+        let actual_length = match usize::try_from(actual_length) {
+            Ok(length) if length <= transfer.buffer.len() => length,
+            _ => {
+                // REAPURB has already returned ownership to userspace. Even a
+                // malformed completion must retire the entry and release it.
+                self.transfers.remove(&id);
+                return Err(UsbError::new(ErrorKind::InvalidData));
+            }
+        };
 
         let transfer = self
             .transfers
@@ -435,7 +437,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(queue.mark_submitted(id), Ok(()));
-        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+        assert_eq!(queue.state(id), None);
+        assert_eq!(queue.pending_count(), 0);
         assert_eq!(queue.request_cancel(id), Ok(()));
         assert_eq!(queue.state(id), Some(UrbState::CancellationRequested));
         assert_eq!(queue.pending_count(), 1);
@@ -483,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_impossible_completion_length_without_releasing_pending_urb() {
+    fn rejects_impossible_completion_length_and_retires_reaped_urb() {
         let mut queue = UrbQueue::new();
         let id = queue
             .prepare(0x81, EndpointTransferType::Bulk, vec![0; 4])
