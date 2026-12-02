@@ -95,7 +95,14 @@ The endpoint address carries the IN/OUT direction bit. Bulk and interrupt
 operations share USBDEVFS_BULK; the Linux USBFS implementation dispatches an
 interrupt endpoint to an interrupt URB. A per-handle mutex serializes endpoint
 I/O with configuration, alternate-setting, and release operations. Short
-transfers return their actual byte count. Isochronous and asynchronous URB
+transfers return their actual byte count.
+
+Stage 10 factors the USBFS endpoint ioctl through an injectable operation
+boundary so timeout, stall, disconnect, permission, busy, zero-length,
+partial-completion, and invalid completion outcomes can be tested without
+hardware. The same boundary tests that endpoint preflight failures do not
+invoke the native operation, and that session plus endpoint metadata locks
+remain held through synchronous completion. Isochronous and asynchronous URB
 submission/reaping remain unimplemented.
 
 Stage 8 adds live configuration descriptor retrieval using a two-request
