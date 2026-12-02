@@ -259,7 +259,10 @@ impl UrbQueue {
 
     /// Calls USBDEVFS_REAPURBNDELAY and returns one completion, if available.
     #[allow(dead_code)] // Wired into LinuxDeviceHandle in the next integration stage.
-    pub(crate) fn reap_nonblocking(&mut self, fd: RawFd) -> Result<Option<UrbCompletion>, UsbError> {
+    pub(crate) fn reap_nonblocking(
+        &mut self,
+        fd: RawFd,
+    ) -> Result<Option<UrbCompletion>, UsbError> {
         self.reap_with(|| ioctl_reap_nonblocking(fd))
     }
 
