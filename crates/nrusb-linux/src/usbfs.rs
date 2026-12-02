@@ -999,7 +999,7 @@ mod tests {
             assert_eq!(
                 usbfs_clear_halt_with(address, |_| Ok(()))
                     .unwrap_err()
-                    .kind(), 
+                    .kind(),
                 ErrorKind::InvalidParameter
             );
         }
@@ -1053,8 +1053,8 @@ mod tests {
 
     #[test]
     fn clear_halt_holds_session_and_endpoint_locks_until_ioctl_finishes() {
-        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
-            .unwrap();
+        let model =
+            nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT).unwrap();
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
