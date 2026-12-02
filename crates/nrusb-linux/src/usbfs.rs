@@ -190,11 +190,18 @@ impl LinuxDeviceHandle {
 
     /// Clears the active configuration and commits only after USBFS succeeds.
     pub fn clear_configuration(&self) -> Result<(), UsbError> {
-        let mut state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.clear_configuration()?;
         let mut value: libc::c_uint = 0;
-        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_SETCONFIGURATION, &mut value)?;
+        ioctl_with_pointer(
+            self._file.as_raw_fd(),
+            USBDEVFS_SETCONFIGURATION,
+            &mut value,
+        )?;
         *state = candidate;
         Ok(())
     }
@@ -209,11 +216,7 @@ impl LinuxDeviceHandle {
         let mut candidate = state.clone();
         candidate.claim_interface(model, interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
-        ioctl_with_pointer(
-            self._file.as_raw_fd(),
-            USBDEVFS_CLAIMINTERFACE,
-            &mut number,
-        )?;
+        ioctl_with_pointer(self._file.as_raw_fd(), USBDEVFS_CLAIMINTERFACE, &mut number)?;
         *state = candidate;
         Ok(())
     }
