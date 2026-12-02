@@ -325,4 +325,77 @@ mod tests {
             assert_eq!(map_errno(io::Error::from_raw_os_error(errno)).kind(), expected);
         }
     }
+
+    const CONFIGURATION: [u8; 18] = [
+        9, 2, 18, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xff, 0, 0, 0,
+    ];
+
+    fn test_handle(state: SessionState) -> LinuxDeviceHandle {
+        LinuxDeviceHandle {
+            info: nrusb_core::DeviceInfo {
+                id: nrusb_core::DeviceId::new(nrusb_core::BackendId::new("linux-usbfs"), 1),
+                descriptor: nrusb_core::DeviceDescriptor {
+                    vendor_id: 1,
+                    product_id: 2,
+                    device_version: 0x0100,
+                    class_code: 0,
+                    subclass_code: 0,
+                    protocol_code: 0,
+                    num_configurations: 1,
+                },
+                speed: nrusb_core::DeviceSpeed::Full,
+            },
+            _file: std::fs::File::open("/dev/null").unwrap(),
+            session: std::sync::Mutex::new(state),
+        }
+    }
+
+    #[test]
+    fn rejects_control_buffer_length_mismatch_before_ioctl() {
+        let handle = test_handle(SessionState::new());
+        let request = ControlRequest::new(USB_DIRECTION_IN, 6, 0x0100, 0, 2);
+        let mut buffer = [0_u8; 1];
+        assert_eq!(
+            handle.control_transfer(request, &mut buffer, 100).unwrap_err().kind(),
+            ErrorKind::InvalidParameter
+        );
+    }
+
+    #[test]
+    fn failed_configuration_ioctl_does_not_commit_session_state() {
+        let handle = test_handle(SessionState::new());
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION).unwrap();
+        assert_eq!(
+            handle.set_configuration(&model).unwrap_err().kind(),
+            ErrorKind::NotSupported
+        );
+        assert_eq!(handle.active_configuration().unwrap(), None);
+    }
+
+    #[test]
+    fn failed_claim_ioctl_does_not_commit_interface_ownership() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION).unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        let handle = test_handle(state);
+        assert_eq!(
+            handle.claim_interface(&model, 0).unwrap_err().kind(),
+            ErrorKind::NotSupported
+        );
+        assert_eq!(handle.claimed_interface_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn failed_release_ioctl_keeps_interface_ownership() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION).unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        state.claim_interface(&model, 0).unwrap();
+        let handle = test_handle(state);
+        assert_eq!(
+            handle.release_interface(0).unwrap_err().kind(),
+            ErrorKind::NotSupported
+        );
+        assert_eq!(handle.claimed_interface_count().unwrap(), 1);
+    }
 }
