@@ -437,8 +437,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(queue.mark_submitted(id), Ok(()));
-        assert_eq!(queue.state(id), None);
-        assert_eq!(queue.pending_count(), 0);
+        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+        assert_eq!(queue.pending_count(), 1);
         assert_eq!(queue.request_cancel(id), Ok(()));
         assert_eq!(queue.state(id), Some(UrbState::CancellationRequested));
         assert_eq!(queue.pending_count(), 1);
