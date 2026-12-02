@@ -1044,6 +1044,9 @@ mod tests {
         .unwrap();
         assert!(called);
 
+        let interrupt_endpoint = [endpoint(0, 0, 0x81, EndpointTransferType::Interrupt)];
+        endpoint_operation_with(&state, &interrupt_endpoint, 0, 0x81, || Ok(())).unwrap();
+
         let control_endpoint = [endpoint(0, 0, 0x81, EndpointTransferType::Control)];
         let rejected = endpoint_operation_with(&state, &control_endpoint, 0, 0x81, || Ok(()));
         assert_eq!(rejected.unwrap_err().kind(), ErrorKind::InvalidParameter);
