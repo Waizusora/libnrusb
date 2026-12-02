@@ -152,6 +152,35 @@ These tests validate the backend's deterministic logic and error translation.
 They do not emulate USB host-controller behavior or replace Linux integration
 and physical-device tests.
 
+## Stage 11 USBFS transfer limits and endpoint halt recovery
+
+Bulk/interrupt buffer lengths are checked before constructing the USBFS request
+and must fit its UAPI `unsigned int` length field. No additional arbitrary
+library-wide maximum is imposed. The backend exposes explicit endpoint halt
+recovery through `USBDEVFS_CLEAR_HALT`, restricted to a claimed endpoint in
+the active alternate setting and to bulk/interrupt transfer types. The kernel
+operation clears the halt and resets the endpoint data toggle; the library does
+not emulate this with a control request and does not automatically replay a
+failed transfer.
+
+Automated injection tests cover zero, ordinary, maximum representable and
+out-of-range transfer lengths; exact clear-halt endpoint argument; invalid,
+unclaimed and unsupported endpoints; ioctl error translation; lock scope; and
+a stall → clear-halt → successful retry sequence. These tests validate local
+control flow only, not host-controller recovery or physical-device behavior.
+
+| Case | Expected result |
+|---|---|
+| Transfer length fits USBFS unsigned-int field | Accepted for native submission |
+| Transfer length exceeds USBFS field | InvalidParameter; no ioctl |
+| Clear halt on active claimed bulk endpoint | USBDEVFS_CLEAR_HALT submitted |
+| Clear halt on active claimed interrupt endpoint | USBDEVFS_CLEAR_HALT submitted |
+| Clear halt on unclaimed/inactive/unknown endpoint | Rejected; no ioctl |
+| Clear halt on isochronous/control endpoint | InvalidParameter; no ioctl |
+| Clear-halt ioctl reports disconnect/permission/busy | NoDevice/AccessDenied/Busy |
+| Transfer stalls with EPIPE | Pipe; no automatic retry |
+| Explicit clear halt then caller retries | Retry is a new caller-controlled operation |
+
 ## Remaining transfer cases
 
 Isochronous and asynchronous transfer APIs are not implemented yet. Before
