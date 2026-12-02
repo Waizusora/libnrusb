@@ -11,10 +11,10 @@ use std::os::fd::AsRawFd;
 
 use nrusb_core::{
     parse_configuration_model, parse_device_descriptor, ConfigurationModel, DeviceDescriptor,
-    ErrorKind, UsbError, DEVICE_DESCRIPTOR_LENGTH,
+    EndpointTransferType, ErrorKind, SessionPhase, UsbError, DEVICE_DESCRIPTOR_LENGTH,
 };
 
-use super::LinuxDeviceHandle;
+use super::{ActiveEndpoint, LinuxDeviceHandle};
 
 const IOC_NRBITS: u32 = 8;
 const IOC_TYPEBITS: u32 = 8;
@@ -59,7 +59,16 @@ struct UsbDevFsSetInterface {
     alternate_setting: libc::c_uint,
 }
 
+#[repr(C)]
+struct UsbDevFsBulkTransfer {
+    endpoint: libc::c_uint,
+    length: libc::c_uint,
+    timeout: libc::c_uint,
+    data: *mut libc::c_void,
+}
+
 const USBDEVFS_CONTROL: libc::c_ulong = iowr::<UsbDevFsControlTransfer>(0);
+const USBDEVFS_BULK: libc::c_ulong = iowr::<UsbDevFsBulkTransfer>(2);
 const USBDEVFS_SETINTERFACE: libc::c_ulong = ior::<UsbDevFsSetInterface>(4);
 const USBDEVFS_SETCONFIGURATION: libc::c_ulong = ior::<libc::c_uint>(5);
 const USBDEVFS_CLAIMINTERFACE: libc::c_ulong = ior::<libc::c_uint>(15);
@@ -225,12 +234,18 @@ impl LinuxDeviceHandle {
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.set_configuration(model)?;
+        let endpoints = endpoint_bindings(model);
+        let mut active_endpoints = self
+            .active_endpoints
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut value = libc::c_uint::from(model.descriptor.configuration_value);
         ioctl_with_pointer(
             self._file.as_raw_fd(),
             USBDEVFS_SETCONFIGURATION,
             &mut value,
         )?;
+        *active_endpoints = Some(endpoints);
         *state = candidate;
         Ok(())
     }
@@ -243,12 +258,17 @@ impl LinuxDeviceHandle {
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut candidate = state.clone();
         candidate.clear_configuration()?;
+        let mut active_endpoints = self
+            .active_endpoints
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let mut value: libc::c_uint = 0;
         ioctl_with_pointer(
             self._file.as_raw_fd(),
             USBDEVFS_SETCONFIGURATION,
             &mut value,
         )?;
+        *active_endpoints = None;
         *state = candidate;
         Ok(())
     }
@@ -311,6 +331,95 @@ impl LinuxDeviceHandle {
         Ok(())
     }
 
+    /// Executes a synchronous bulk endpoint transfer.
+    ///
+    /// The endpoint must belong to the selected configuration's currently
+    /// selected alternate setting on an interface claimed by this handle.
+    /// The endpoint address bit 7 selects direction: IN writes into data and
+    /// OUT reads from data. Short transfers are valid and the actual byte
+    /// count is returned. A zero timeout is passed to USBFS as no timeout.
+    pub fn bulk_transfer(
+        &self,
+        interface_number: u8,
+        endpoint_address: u8,
+        data: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<usize, UsbError> {
+        self.endpoint_transfer(
+            interface_number,
+            endpoint_address,
+            EndpointTransferType::Bulk,
+            data,
+            timeout_ms,
+        )
+    }
+
+    /// Executes a synchronous interrupt endpoint transfer.
+    ///
+    /// Linux USBFS uses USBDEVFS_BULK for both bulk and interrupt endpoint
+    /// I/O; the endpoint descriptor determines the transfer type. The endpoint
+    /// must belong to the selected alternate setting of a claimed interface.
+    /// Direction is encoded in the endpoint address. Short transfers are
+    /// valid and the actual byte count is returned.
+    pub fn interrupt_transfer(
+        &self,
+        interface_number: u8,
+        endpoint_address: u8,
+        data: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<usize, UsbError> {
+        self.endpoint_transfer(
+            interface_number,
+            endpoint_address,
+            EndpointTransferType::Interrupt,
+            data,
+            timeout_ms,
+        )
+    }
+
+    fn endpoint_transfer(
+        &self,
+        interface_number: u8,
+        endpoint_address: u8,
+        expected_type: EndpointTransferType,
+        data: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<usize, UsbError> {
+        let state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let active_alternate = match state.phase() {
+            SessionPhase::Open => state
+                .active_alternate_setting(interface_number)
+                .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?,
+            SessionPhase::Disconnected => return Err(UsbError::new(ErrorKind::NoDevice)),
+            SessionPhase::Closing | SessionPhase::Closed => {
+                return Err(UsbError::new(ErrorKind::Busy));
+            }
+        };
+        let endpoints = self
+            .active_endpoints
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let active_endpoints = endpoints
+            .as_deref()
+            .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
+        validate_endpoint(
+            active_endpoints,
+            interface_number,
+            active_alternate,
+            endpoint_address,
+            expected_type,
+        )?;
+        usbfs_bulk_transfer(
+            self._file.as_raw_fd(),
+            endpoint_address,
+            data,
+            timeout_ms,
+        )
+    }
+
     /// Returns the number of interfaces currently claimed by this handle.
     pub fn claimed_interface_count(&self) -> Result<usize, UsbError> {
         self.session
@@ -326,6 +435,76 @@ impl LinuxDeviceHandle {
             .map(|state| state.active_configuration())
             .map_err(|_| UsbError::new(ErrorKind::Backend))
     }
+}
+
+fn endpoint_bindings(model: &ConfigurationModel<'_>) -> Vec<ActiveEndpoint> {
+    model
+        .alternates
+        .iter()
+        .flat_map(|alternate| {
+            alternate.endpoints.iter().map(|endpoint| ActiveEndpoint {
+                interface_number: alternate.interface_number,
+                alternate_setting: alternate.alternate_setting,
+                address: endpoint.address,
+                transfer_type: endpoint.transfer_type,
+            })
+        })
+        .collect()
+}
+
+fn validate_endpoint(
+    endpoints: &[ActiveEndpoint],
+    interface_number: u8,
+    alternate_setting: u8,
+    endpoint_address: u8,
+    expected_type: EndpointTransferType,
+) -> Result<(), UsbError> {
+    if endpoint_address & 0x70 != 0 || endpoint_address & 0x0f == 0 {
+        return Err(UsbError::new(ErrorKind::InvalidParameter));
+    }
+    let endpoint = endpoints
+        .iter()
+        .find(|endpoint| {
+            endpoint.interface_number == interface_number
+                && endpoint.alternate_setting == alternate_setting
+                && endpoint.address == endpoint_address
+        })
+        .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+    if endpoint.transfer_type != expected_type {
+        return Err(UsbError::new(ErrorKind::InvalidParameter));
+    }
+    Ok(())
+}
+
+fn usbfs_bulk_transfer(
+    fd: libc::c_int,
+    endpoint_address: u8,
+    data: &mut [u8],
+    timeout_ms: u32,
+) -> Result<usize, UsbError> {
+    let length =
+        libc::c_uint::try_from(data.len()).map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
+    let mut transfer = UsbDevFsBulkTransfer {
+        endpoint: libc::c_uint::from(endpoint_address),
+        length,
+        timeout: timeout_ms,
+        data: if data.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            data.as_mut_ptr().cast()
+        },
+    };
+    // SAFETY: the fd is owned by the live handle. The repr(C) transfer
+    // structure matches the USBFS UAPI, and data remains exclusively borrowed
+    // for the complete synchronous ioctl.
+    let result = unsafe {
+        libc::ioctl(
+            fd,
+            USBDEVFS_BULK,
+            (&mut transfer as *mut UsbDevFsBulkTransfer).cast::<libc::c_void>(),
+        )
+    };
+    ioctl_result(result, data.len())
 }
 
 fn verify_device_descriptor_match(
