@@ -3,6 +3,8 @@
 //! The ioctl ABI definitions are private. Unsafe code is limited to the syscall
 //! boundary; callers interact with validated Rust values and slices.
 
+#![allow(unsafe_code)]
+
 use std::io;
 use std::mem::size_of;
 use std::os::fd::AsRawFd;
