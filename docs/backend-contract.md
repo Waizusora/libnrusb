@@ -188,3 +188,16 @@ The conformance scenarios and required evidence are tracked in
 [`backend-conformance.md`](backend-conformance.md). Until that gate is met,
 backend-facing interfaces remain experimental and must not be presented as a
 stable public API.
+
+## Asynchronous URB native boundary status
+
+The Linux backend now has queue-level native USBFS primitives for submitting,
+cancelling, and nonblocking-reaping bulk/interrupt URBs. A returned completion
+pointer is accepted only when it matches a currently owned pinned descriptor.
+The queue retains the URB and data buffer until reaping returns ownership.
+
+These primitives are not yet wired into LinuxDeviceHandle. The backend must
+still serialize asynchronous operations against configuration/interface
+changes, synchronous transfers, close, and disconnect, and must prove safe
+cleanup when the handle is dropped with URBs outstanding. Do not treat this
+as a complete public asynchronous transfer API.
