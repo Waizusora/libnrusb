@@ -385,29 +385,9 @@ impl LinuxDeviceHandle {
         data: &mut [u8],
         timeout_ms: u32,
     ) -> Result<usize, UsbError> {
-        let state = self
-            .session
-            .lock()
-            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        let active_alternate = match state.phase() {
-            SessionPhase::Open => state
-                .active_alternate_setting(interface_number)
-                .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?,
-            SessionPhase::Disconnected => return Err(UsbError::new(ErrorKind::NoDevice)),
-            SessionPhase::Closing | SessionPhase::Closed => {
-                return Err(UsbError::new(ErrorKind::Busy));
-            }
-        };
-        let endpoints = self
-            .active_endpoints
-            .lock()
-            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        let active_endpoints = endpoints
-            .as_deref()
-            .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
-        endpoint_transfer_with(
-            &state,
-            active_endpoints,
+        endpoint_transfer_locked(
+            &self.session,
+            &self.active_endpoints,
             interface_number,
             endpoint_address,
             expected_type,
@@ -445,6 +425,36 @@ fn endpoint_bindings(model: &ConfigurationModel<'_>) -> Vec<ActiveEndpoint> {
             })
         })
         .collect()
+}
+
+fn endpoint_transfer_locked<F>(
+    session: &std::sync::Mutex<nrusb_core::SessionState>,
+    active_endpoints: &std::sync::Mutex<Option<Vec<ActiveEndpoint>>>,
+    interface_number: u8,
+    endpoint_address: u8,
+    expected_type: EndpointTransferType,
+    transfer: F,
+) -> Result<usize, UsbError>
+where
+    F: FnOnce() -> Result<usize, UsbError>,
+{
+    let state = session
+        .lock()
+        .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+    let endpoints = active_endpoints
+        .lock()
+        .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+    let active_endpoints = endpoints
+        .as_deref()
+        .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
+    endpoint_transfer_with(
+        &state,
+        active_endpoints,
+        interface_number,
+        endpoint_address,
+        expected_type,
+        transfer,
+    )
 }
 
 fn endpoint_transfer_with<F>(
@@ -666,10 +676,9 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        endpoint_transfer_with, ioctl_result, map_errno, read_configuration_descriptor_with,
-        usbfs_bulk_transfer_with, validate_endpoint, verify_device_descriptor_match,
-        ActiveEndpoint, ControlRequest,
-        LinuxDeviceHandle,
+        endpoint_transfer_locked, endpoint_transfer_with, ioctl_result, map_errno,
+        read_configuration_descriptor_with, usbfs_bulk_transfer_with, validate_endpoint,
+        verify_device_descriptor_match, ActiveEndpoint, ControlRequest, LinuxDeviceHandle,
         USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
     use nrusb_core::{EndpointTransferType, ErrorKind, SessionState};
@@ -832,6 +841,36 @@ mod tests {
     const CONFIGURATION_WITH_BULK_ENDPOINT: [u8; 25] = [
         9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 0xff, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0,
     ];
+
+    #[test]
+    fn endpoint_transfer_holds_state_and_endpoint_locks_until_completion() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
+            .unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        state.claim_interface(&model, 0).unwrap();
+        let session = std::sync::Mutex::new(state);
+        let active_endpoints =
+            std::sync::Mutex::new(Some(super::endpoint_bindings(&model)));
+
+        let transferred = endpoint_transfer_locked(
+            &session,
+            &active_endpoints,
+            0,
+            0x81,
+            EndpointTransferType::Bulk,
+            || {
+                assert!(session.try_lock().is_err());
+                assert!(active_endpoints.try_lock().is_err());
+                Ok(5)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(transferred, 5);
+        assert!(session.try_lock().is_ok());
+        assert!(active_endpoints.try_lock().is_ok());
+    }
 
     #[test]
     fn endpoint_transfer_injects_success_only_after_claim_and_validation() {
