@@ -86,6 +86,18 @@ returned to the caller. The narrow ioctl module is the only location permitting
 unsafe code; buffers and UAPI structures remain alive for each synchronous
 syscall. Native errno values are translated into portable `ErrorKind` values.
 
+Stage 9 adds synchronous bulk and single-shot interrupt endpoint transfers.
+The backend snapshots endpoint addresses, transfer types, interface numbers,
+and alternate settings from the validated configuration model when the
+configuration is selected. A transfer is accepted only for an endpoint in the
+currently selected alternate setting of an interface claimed by this handle.
+The endpoint address carries the IN/OUT direction bit. Bulk and interrupt
+operations share USBDEVFS_BULK; the Linux USBFS implementation dispatches an
+interrupt endpoint to an interrupt URB. A per-handle mutex serializes endpoint
+I/O with configuration, alternate-setting, and release operations. Short
+transfers return their actual byte count. Isochronous and asynchronous URB
+submission/reaping remain unimplemented.
+
 Stage 8 adds live configuration descriptor retrieval using a two-request
 GET_DESCRIPTOR sequence. The backend fetches and validates the nine-byte
 configuration header, bounds the descriptor index using the enumeration
