@@ -17,11 +17,37 @@ any platform backend has already passed these tests.
 
 ## Stage 6 Linux prototype coverage
 
-The experimental nrusb-linux crate currently tests sysfs metadata decoding,
+The experimental nrusb-linux crate tests sysfs metadata decoding,
 backend-scoped snapshots, device-node opening, stale-snapshot rejection after
 re-enumeration, and malformed device-descriptor rejection using temporary
 filesystem fixtures. These tests do not replace integration tests against real
 sysfs, USBFS permissions, physical disconnects, or actual USB devices.
+
+## Stage 7 Linux USBFS control coverage
+
+The Linux backend now contains a narrow USBFS ioctl boundary and synchronous
+operations for control transfers, GET_DESCRIPTOR(Device), configuration
+selection/clearing, interface claim/release, and alternate-setting selection.
+
+Automated tests cover control setup-field construction and errno translation.
+The implementation serializes all operations through a per-handle mutex and
+commits candidate session state only after the matching ioctl succeeds. The
+current automated tests do not exercise successful ioctls against a physical
+device or fault-inject kernel ioctl failures; those remain platform integration
+requirements.
+
+| Case | Expected result |
+|---|---|
+| Control buffer length differs from wLength | InvalidParameter; no ioctl |
+| Device descriptor request returns short data | InvalidData |
+| Control transfer reports fewer bytes than requested | Actual length returned to caller |
+| Device removed during ioctl | NoDevice |
+| Control request stalls | Pipe |
+| Claim conflicts with kernel driver or another process | Busy or documented native error; no implicit detach |
+| Native claim fails | Session claim count unchanged |
+| Native release fails | Claim remains recorded |
+| Native configuration/alternate selection fails | Previous session state remains unchanged |
+| Invalid local transition | Rejected before ioctl |
 
 ## Required discovery and open cases
 
@@ -54,8 +80,9 @@ sysfs, USBFS permissions, physical disconnects, or actual USB devices.
 
 ## Required transfer cases
 
-The transfer API is not implemented yet. Before it is stabilized, tests must
-cover all supported transfer types and at least:
+Bulk, interrupt, isochronous, and asynchronous transfer APIs are not implemented
+yet. Before they are stabilized, tests must cover all supported transfer types
+and at least:
 
 - zero-length and maximum-size requests where permitted by the USB rules;
 - short packets and partial completion;
@@ -69,18 +96,18 @@ cover all supported transfer types and at least:
 
 ## Error mapping requirements
 
-Each backend must have a table mapping native outcomes to `ErrorKind`, with
+Each backend must have a table mapping native outcomes to ErrorKind, with
 tests for every mapping. At minimum, cover:
 
-- device removed or stale handle -> `NoDevice`;
-- missing platform permission -> `AccessDenied`;
-- exclusive resource conflict -> `Busy`;
-- native deadline expiry -> `Timeout`;
-- confirmed cancellation -> `Cancelled`;
-- unsupported OS operation -> `NotSupported`;
-- invalid caller parameters -> `InvalidParameter`;
-- malformed device/protocol data -> `InvalidData`;
-- otherwise unclassified native I/O failure -> `Io` or `Backend`, with a
+- device removed or stale handle -> NoDevice;
+- missing platform permission -> AccessDenied;
+- exclusive resource conflict -> Busy;
+- native deadline expiry -> Timeout;
+- confirmed cancellation -> Cancelled;
+- unsupported OS operation -> NotSupported;
+- invalid caller parameters -> InvalidParameter;
+- malformed device/protocol data -> InvalidData;
+- otherwise unclassified native I/O failure -> Io or Backend, with a
   documented distinction.
 
 ## Resource-leak and race checks
@@ -104,6 +131,8 @@ partial initialization. Race tests must include:
 - Run without root and verify permission failures are reported accurately.
 - Verify interface claim conflicts and kernel-driver behavior without silently
   detaching drivers.
+- Verify descriptor retrieval, configuration changes, and interface operations
+  on physical devices.
 - Verify disconnect and file-descriptor cleanup under forced I/O errors.
 - Verify supported transfer behavior using USBFS, not a libusb runtime wrapper.
 
@@ -113,7 +142,7 @@ partial initialization. Race tests must include:
 - Verify permission is scoped to the selected device and is rechecked on open.
 - Verify device detach invalidates the session and outstanding operations.
 - Verify only framework-supported operations are exposed; unsupported semantics
-  return `NotSupported`.
+  return NotSupported.
 
 ## Exit criteria
 
