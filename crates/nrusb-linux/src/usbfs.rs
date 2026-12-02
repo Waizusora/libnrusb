@@ -617,12 +617,100 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        map_errno, read_configuration_descriptor_with, verify_device_descriptor_match,
-        ControlRequest, LinuxDeviceHandle, USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE,
-        USB_DIRECTION_IN,
+        ioctl_result, map_errno, read_configuration_descriptor_with, validate_endpoint,
+        verify_device_descriptor_match, ActiveEndpoint, ControlRequest, LinuxDeviceHandle,
+        USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
-    use nrusb_core::{ErrorKind, SessionState};
+    use nrusb_core::{EndpointTransferType, ErrorKind, SessionState};
     use std::io;
+
+    fn endpoint(interface: u8, alternate: u8, address: u8, transfer_type: EndpointTransferType) -> ActiveEndpoint {
+        ActiveEndpoint {
+            interface_number: interface,
+            alternate_setting: alternate,
+            address,
+            transfer_type,
+        }
+    }
+
+    #[test]
+    fn validates_bulk_endpoint_and_preserves_direction_bit() {
+        let endpoints = [
+            endpoint(0, 0, 0x81, EndpointTransferType::Bulk),
+            endpoint(0, 0, 0x02, EndpointTransferType::Bulk),
+        ];
+        assert_eq!(
+            validate_endpoint(&endpoints, 0, 0, 0x81, EndpointTransferType::Bulk),
+            Ok(())
+        );
+        assert_eq!(
+            validate_endpoint(&endpoints, 0, 0, 0x02, EndpointTransferType::Bulk),
+            Ok(())
+        );
+        assert_eq!(
+            validate_endpoint(&endpoints, 0, 0, 0x01, EndpointTransferType::Bulk),
+            Err(nrusb_core::UsbError::new(ErrorKind::NotFound))
+        );
+    }
+
+    #[test]
+    fn validates_interrupt_endpoint_only_for_interrupt_operation() {
+        let endpoints = [endpoint(2, 1, 0x83, EndpointTransferType::Interrupt)];
+        assert_eq!(
+            validate_endpoint(&endpoints, 2, 1, 0x83, EndpointTransferType::Interrupt),
+            Ok(())
+        );
+        assert_eq!(
+            validate_endpoint(&endpoints, 2, 1, 0x83, EndpointTransferType::Bulk)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidParameter
+        );
+    }
+
+    #[test]
+    fn rejects_endpoint_from_unselected_alternate_or_interface() {
+        let endpoints = [endpoint(1, 0, 0x81, EndpointTransferType::Bulk)];
+        assert_eq!(
+            validate_endpoint(&endpoints, 1, 1, 0x81, EndpointTransferType::Bulk)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(
+            validate_endpoint(&endpoints, 0, 0, 0x81, EndpointTransferType::Bulk)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn rejects_endpoint_zero_and_reserved_address_bits() {
+        let endpoints = [endpoint(0, 0, 0x81, EndpointTransferType::Bulk)];
+        assert_eq!(
+            validate_endpoint(&endpoints, 0, 0, 0x80, EndpointTransferType::Bulk)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidParameter
+        );
+        assert_eq!(
+            validate_endpoint(&endpoints, 0, 0, 0x91, EndpointTransferType::Bulk)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidParameter
+        );
+    }
+
+    #[test]
+    fn accepts_zero_length_and_reports_short_transfer_count() {
+        assert_eq!(ioctl_result(0, 0), Ok(0));
+        assert_eq!(ioctl_result(7, 64), Ok(7));
+        assert_eq!(
+            ioctl_result(65, 64).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+    }
 
     #[test]
     fn control_request_preserves_usb_setup_fields() {
