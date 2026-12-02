@@ -135,11 +135,27 @@ integration and physical-device tests.
 | Close with claims or transfers outstanding | Defined cleanup sequence; no premature handle close |
 | Disconnect with claims outstanding | Local session invalidated without further device requests |
 
-## Required transfer cases
+## Stage 10 Linux USBFS transfer hardening
 
-Bulk, interrupt, isochronous, and asynchronous transfer APIs are not implemented
-yet. Before they are stabilized, tests must cover all supported transfer types
-and at least:
+The synchronous bulk/interrupt ioctl path now has an injectable syscall seam.
+Tests can inspect the exact USBFS request fields, simulate IN data delivery,
+return partial and zero-length completions, report impossible completion
+lengths, and inject timeout, stall, disconnect, permission, and busy errors
+without a USB device. The endpoint preflight path is also injectable: tests
+prove that unclaimed interfaces, invalid transfer types, and disconnected
+sessions do not reach the native operation. A lock-scope test verifies that
+session and endpoint metadata remain locked until the synchronous transfer
+finishes, preventing configuration, alternate-setting, and release operations
+from racing endpoint I/O.
+
+These tests validate the backend's deterministic logic and error translation.
+They do not emulate USB host-controller behavior or replace Linux integration
+and physical-device tests.
+
+## Remaining transfer cases
+
+Isochronous and asynchronous transfer APIs are not implemented yet. Before
+those are stabilized, tests must cover all supported transfer types and at least:
 
 - zero-length and maximum-size requests where permitted by the USB rules;
 - short packets and partial completion;
