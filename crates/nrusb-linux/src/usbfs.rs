@@ -298,8 +298,8 @@ fn map_errno(error: io::Error) -> UsbError {
 
 #[cfg(test)]
 mod tests {
-    use super::{map_errno, ControlRequest, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN};
-    use nrusb_core::ErrorKind;
+    use super::{map_errno, ControlRequest, LinuxDeviceHandle, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN};
+    use nrusb_core::{ErrorKind, SessionState};
     use std::io;
 
     #[test]
