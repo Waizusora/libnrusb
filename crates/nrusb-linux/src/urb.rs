@@ -3,15 +3,15 @@
 //! This module owns USBFS asynchronous URBs and implements the native ioctl
 //! boundary. Device-handle integration and hardware validation are tracked separately.
 
+#![allow(unsafe_code)]
+
 use std::collections::HashMap;
-use std::mem::size_of;
 use std::io;
+use std::mem::size_of;
 use std::os::fd::RawFd;
 use std::pin::Pin;
 
 use nrusb_core::{EndpointTransferType, ErrorKind, UsbError};
-
-#![allow(unsafe_code)]
 
 /// Opaque identity for one asynchronous transfer owned by a USBFS queue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -670,4 +670,62 @@ mod tests {
         let expected = if usize::BITS == 64 { 56 } else { 44 };
         assert_eq!(usbfs_urb_abi_size(), expected);
     }
+
+    #[test]
+    fn submit_failure_retires_prepared_urb_and_success_commits_state() {
+        let mut queue = UrbQueue::new();
+        let failed = queue.prepare(0x81, EndpointTransferType::Bulk, vec![1; 4]).unwrap();
+        let error = queue.submit_with(failed, |_| Err(std::io::Error::from_raw_os_error(libc::EACCES))).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AccessDenied);
+        assert_eq!(queue.state(failed), None);
+        assert_eq!(queue.pending_count(), 0);
+
+        let id = queue.prepare(0x81, EndpointTransferType::Bulk, vec![1; 4]).unwrap();
+        let mut seen = 0;
+        queue.submit_with(id, |pointer| { seen = pointer; Ok(()) }).unwrap();
+        assert_ne!(seen, 0);
+        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+    }
+
+    #[test]
+    fn cancellation_failure_preserves_submitted_state() {
+        let mut queue = UrbQueue::new();
+        let id = queue.prepare(0x01, EndpointTransferType::Bulk, vec![1]).unwrap();
+        queue.mark_submitted(id).unwrap();
+        assert_eq!(
+            queue.cancel_with(id, |_| Err(std::io::Error::from_raw_os_error(libc::EBUSY))).unwrap_err().kind(),
+            ErrorKind::Busy
+        );
+        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+        assert_eq!(queue.pending_count(), 1);
+    }
+
+    #[test]
+    fn nonblocking_reap_handles_empty_queue_and_rejects_unknown_pointer() {
+        let mut queue = UrbQueue::new();
+        assert_eq!(queue.reap_with(|| Ok(None)).unwrap(), None);
+        assert_eq!(
+            queue.reap_with(|| Ok(Some(usize::MAX))).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn reaping_valid_owned_pointer_returns_completion_once() {
+        let mut queue = UrbQueue::new();
+        let id = queue.prepare(0x81, EndpointTransferType::Bulk, vec![0; 8]).unwrap();
+        queue.mark_submitted(id).unwrap();
+        let pointer = queue.transfers.get(&id).unwrap().urb.as_ref().get_ref() as *const super::UsbDevFsUrb as usize;
+        let native = queue.transfers.get_mut(&id).unwrap().urb.as_mut().get_mut();
+        native.status = 0;
+        native.actual_length = 6;
+
+        let completion = queue.reap_with(|| Ok(Some(pointer))).unwrap().unwrap();
+        assert_eq!(completion.id, id);
+        assert_eq!(completion.actual_length, 6);
+        assert_eq!(completion.result, Ok(6));
+        assert_eq!(queue.pending_count(), 0);
+        assert_eq!(queue.reap_with(|| Ok(Some(pointer))).unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
 }
