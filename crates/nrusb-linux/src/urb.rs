@@ -55,8 +55,6 @@ pub struct UrbCompletion {
 /// allocation while the kernel may retain their addresses.
 struct OwnedUrb {
     id: UrbId,
-    endpoint: u8,
-    transfer_type: EndpointTransferType,
     state: UrbState,
     buffer: Box<[u8]>,
     urb: Pin<Box<UsbDevFsUrb>>,
@@ -102,8 +100,6 @@ impl OwnedUrb {
 
         Ok(Self {
             id,
-            endpoint,
-            transfer_type,
             state: UrbState::Prepared,
             buffer,
             urb,
@@ -125,7 +121,7 @@ pub struct UrbQueue {
 impl UrbQueue {
     /// Creates an empty transfer queue.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             next_id: 1,
             transfers: HashMap::new(),
@@ -234,6 +230,26 @@ impl UrbQueue {
         })
     }
 
+    /// Returns the safe request fields for a queued transfer.
+    pub fn request_info(&self, id: UrbId) -> Result<UrbRequestInfo, UsbError> {
+        let transfer = self
+            .transfers
+            .get(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        let native = transfer.urb.as_ref().get_ref();
+        let transfer_type = match native.transfer_type {
+            USBDEVFS_URB_TYPE_BULK => EndpointTransferType::Bulk,
+            USBDEVFS_URB_TYPE_INTERRUPT => EndpointTransferType::Interrupt,
+            _ => return Err(UsbError::new(ErrorKind::Backend)),
+        };
+        Ok(UrbRequestInfo {
+            endpoint: native.endpoint,
+            transfer_type,
+            buffer_length: usize::try_from(native.buffer_length)
+                .map_err(|_| UsbError::new(ErrorKind::InvalidData))?,
+        })
+    }
+
     /// Returns the current state of a queued transfer.
     #[must_use]
     pub fn state(&self, id: UrbId) -> Option<UrbState> {
@@ -339,14 +355,30 @@ mod tests {
         assert_eq!(queue.state(interrupt), Some(UrbState::Prepared));
         assert_eq!(queue.pending_count(), 2);
 
-        let bulk_urb = queue.transfers.get(&bulk).unwrap();
-        let interrupt_urb = queue.transfers.get(&interrupt).unwrap();
-        assert_eq!(bulk_urb.urb.transfer_type, USBDEVFS_URB_TYPE_BULK);
-        assert_eq!(interrupt_urb.urb.transfer_type, USBDEVFS_URB_TYPE_INTERRUPT);
-        assert_eq!(bulk_urb.urb.buffer_length, 32);
-        assert_eq!(interrupt_urb.urb.buffer_length, 8);
-        assert_eq!(bulk_urb.endpoint, 0x81);
-        assert_eq!(bulk_urb.transfer_type, EndpointTransferType::Bulk);
+        assert_eq!(
+            queue.request_info(bulk).unwrap(),
+            super::UrbRequestInfo {
+                endpoint: 0x81,
+                transfer_type: EndpointTransferType::Bulk,
+                buffer_length: 32,
+            }
+        );
+        assert_eq!(
+            queue.request_info(interrupt).unwrap(),
+            super::UrbRequestInfo {
+                endpoint: 0x82,
+                transfer_type: EndpointTransferType::Interrupt,
+                buffer_length: 8,
+            }
+        );
+        assert_eq!(
+            queue.transfers.get(&bulk).unwrap().urb.transfer_type,
+            USBDEVFS_URB_TYPE_BULK
+        );
+        assert_eq!(
+            queue.transfers.get(&interrupt).unwrap().urb.transfer_type,
+            USBDEVFS_URB_TYPE_INTERRUPT
+        );
     }
 
     #[test]
