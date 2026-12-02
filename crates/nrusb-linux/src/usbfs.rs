@@ -624,7 +624,12 @@ mod tests {
     use nrusb_core::{EndpointTransferType, ErrorKind, SessionState};
     use std::io;
 
-    fn endpoint(interface: u8, alternate: u8, address: u8, transfer_type: EndpointTransferType) -> ActiveEndpoint {
+    fn endpoint(
+        interface: u8,
+        alternate: u8,
+        address: u8,
+        transfer_type: EndpointTransferType,
+    ) -> ActiveEndpoint {
         ActiveEndpoint {
             interface_number: interface,
             alternate_setting: alternate,
