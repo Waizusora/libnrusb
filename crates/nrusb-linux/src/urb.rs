@@ -78,8 +78,8 @@ impl OwnedUrb {
         buffer: Vec<u8>,
     ) -> Result<Self, UsbError> {
         validate_endpoint(endpoint, transfer_type)?;
-        let buffer_length = i32::try_from(buffer.len())
-            .map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
+        let buffer_length =
+            i32::try_from(buffer.len()).map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
         let mut buffer = buffer.into_boxed_slice();
         let buffer_address = if buffer.is_empty() {
             0
