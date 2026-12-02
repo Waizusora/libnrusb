@@ -1,0 +1,491 @@
+//! Owned USBFS asynchronous-transfer state and URB ABI foundation.
+//!
+//! This module deliberately does not submit ioctls yet. It establishes the
+//! memory ownership and transfer-state rules used by the native submit/reap
+//! implementation in a later stage.
+
+use std::collections::HashMap;
+use std::mem::size_of;
+use std::pin::Pin;
+
+use nrusb_core::{EndpointTransferType, ErrorKind, UsbError};
+
+/// Opaque identity for one asynchronous transfer owned by a USBFS queue.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct UrbId(u64);
+
+impl UrbId {
+    /// Returns the monotonically allocated transfer identity.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Lifecycle state of a transfer whose native completion has not yet been reaped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UrbState {
+    /// The transfer is owned by the queue but has not been submitted.
+    Prepared,
+    /// The kernel accepted the transfer and may access its URB and buffer.
+    Submitted,
+    /// Cancellation was accepted, but the kernel completion has not been reaped.
+    CancellationRequested,
+}
+
+/// Completion record returned after the native URB has been reaped.
+#[derive(Debug, Eq, PartialEq)]
+pub struct UrbCompletion {
+    /// Identity assigned when the transfer was prepared.
+    pub id: UrbId,
+    /// Number of bytes reported by the kernel as transferred.
+    pub actual_length: usize,
+    /// Transfer result translated from the kernel URB status.
+    pub result: Result<usize, UsbError>,
+    /// True when cancellation had been requested before the URB was reaped.
+    pub cancellation_requested: bool,
+    /// Owned transfer buffer, including any data received by an IN transfer.
+    pub data: Vec<u8>,
+}
+
+/// Owns all userspace memory associated with one USBFS asynchronous URB.
+///
+/// The URB descriptor and data buffer are separately heap allocated. Moving
+/// this owner or storing it in a hash map therefore does not move either
+/// allocation while the kernel may retain their addresses.
+struct OwnedUrb {
+    id: UrbId,
+    endpoint: u8,
+    transfer_type: EndpointTransferType,
+    state: UrbState,
+    buffer: Box<[u8]>,
+    urb: Pin<Box<UsbDevFsUrb>>,
+}
+
+impl OwnedUrb {
+    fn new(
+        id: UrbId,
+        endpoint: u8,
+        transfer_type: EndpointTransferType,
+        buffer: Vec<u8>,
+    ) -> Result<Self, UsbError> {
+        validate_endpoint(endpoint, transfer_type)?;
+        let buffer_length = i32::try_from(buffer.len())
+            .map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
+        let mut buffer = buffer.into_boxed_slice();
+        let buffer_address = if buffer.is_empty() {
+            0
+        } else {
+            buffer.as_mut_ptr() as usize
+        };
+        let urb_type = match transfer_type {
+            EndpointTransferType::Bulk => USBDEVFS_URB_TYPE_BULK,
+            EndpointTransferType::Interrupt => USBDEVFS_URB_TYPE_INTERRUPT,
+            EndpointTransferType::Control | EndpointTransferType::Isochronous => {
+                return Err(UsbError::new(ErrorKind::NotSupported));
+            }
+        };
+        let urb = Box::pin(UsbDevFsUrb {
+            transfer_type: urb_type,
+            endpoint,
+            status: 0,
+            flags: 0,
+            buffer: buffer_address,
+            buffer_length,
+            actual_length: 0,
+            start_frame: 0,
+            number_of_packets: 0,
+            error_count: 0,
+            signr: 0,
+            usercontext: 0,
+        });
+
+        Ok(Self {
+            id,
+            endpoint,
+            transfer_type,
+            state: UrbState::Prepared,
+            buffer,
+            urb,
+        })
+    }
+}
+
+/// Tracks prepared and submitted asynchronous USBFS transfers.
+///
+/// A transfer remains owned by this queue after cancellation is requested.
+/// Its URB and buffer are released only by `complete`, which represents a
+/// completion already returned by the native REAPURB operation.
+#[derive(Debug)]
+pub struct UrbQueue {
+    next_id: u64,
+    transfers: HashMap<UrbId, OwnedUrb>,
+}
+
+impl UrbQueue {
+    /// Creates an empty transfer queue.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            next_id: 1,
+            transfers: HashMap::new(),
+        }
+    }
+
+    /// Prepares an owned bulk or interrupt transfer without submitting it.
+    ///
+    /// Endpoint zero, reserved endpoint-address bits, unsupported transfer
+    /// types, and buffers too large for the USBFS signed length field are
+    /// rejected before an ID is allocated.
+    pub fn prepare(
+        &mut self,
+        endpoint: u8,
+        transfer_type: EndpointTransferType,
+        buffer: Vec<u8>,
+    ) -> Result<UrbId, UsbError> {
+        validate_endpoint(endpoint, transfer_type)?;
+        if i32::try_from(buffer.len()).is_err() {
+            return Err(UsbError::new(ErrorKind::InvalidParameter));
+        }
+        let id = UrbId(self.next_id);
+        let next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
+        let transfer = OwnedUrb::new(id, endpoint, transfer_type, buffer)?;
+        self.transfers.insert(id, transfer);
+        self.next_id = next_id;
+        Ok(id)
+    }
+
+    /// Marks a prepared transfer as accepted by USBDEVFS_SUBMITURB.
+    pub fn mark_submitted(&mut self, id: UrbId) -> Result<(), UsbError> {
+        let transfer = self
+            .transfers
+            .get_mut(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        if transfer.state != UrbState::Prepared {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        transfer.state = UrbState::Submitted;
+        Ok(())
+    }
+
+    /// Records successful USBDEVFS_DISCARDURB submission.
+    ///
+    /// This is not a terminal completion. The transfer and its buffer remain
+    /// owned until the kernel returns its URB through REAPURB.
+    pub fn request_cancel(&mut self, id: UrbId) -> Result<(), UsbError> {
+        let transfer = self
+            .transfers
+            .get_mut(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        if transfer.state != UrbState::Submitted {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        transfer.state = UrbState::CancellationRequested;
+        Ok(())
+    }
+
+    /// Completes and removes a transfer after its URB has been reaped.
+    ///
+    /// The kernel's `status` field is zero on success and a negative errno
+    /// value on failure. The transfer is removed exactly once; a second
+    /// completion attempt returns NotFound.
+    pub fn complete(
+        &mut self,
+        id: UrbId,
+        status: i32,
+        actual_length: i32,
+    ) -> Result<UrbCompletion, UsbError> {
+        let transfer = self
+            .transfers
+            .get(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        if !matches!(
+            transfer.state,
+            UrbState::Submitted | UrbState::CancellationRequested
+        ) {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+
+        let actual_length = usize::try_from(actual_length)
+            .ok()
+            .filter(|length| *length <= transfer.buffer.len())
+            .ok_or_else(|| UsbError::new(ErrorKind::InvalidData))?;
+
+        let transfer = self
+            .transfers
+            .remove(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::Backend))?;
+        let cancellation_requested = transfer.state == UrbState::CancellationRequested;
+        let result = if status == 0 {
+            Ok(actual_length)
+        } else {
+            Err(map_urb_status(status))
+        };
+
+        Ok(UrbCompletion {
+            id,
+            actual_length,
+            result,
+            cancellation_requested,
+            data: transfer.buffer.into_vec(),
+        })
+    }
+
+    /// Returns the current state of a queued transfer.
+    #[must_use]
+    pub fn state(&self, id: UrbId) -> Option<UrbState> {
+        self.transfers.get(&id).map(|transfer| transfer.state)
+    }
+
+    /// Returns the number of transfers whose completions have not been reaped.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.transfers.len()
+    }
+}
+
+impl Default for UrbQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn validate_endpoint(
+    endpoint: u8,
+    transfer_type: EndpointTransferType,
+) -> Result<(), UsbError> {
+    if endpoint & 0x70 != 0 || endpoint & 0x0f == 0 {
+        return Err(UsbError::new(ErrorKind::InvalidParameter));
+    }
+    if !matches!(
+        transfer_type,
+        EndpointTransferType::Bulk | EndpointTransferType::Interrupt
+    ) {
+        return Err(UsbError::new(ErrorKind::NotSupported));
+    }
+    Ok(())
+}
+
+fn map_urb_status(status: i32) -> UsbError {
+    let errno = status.saturating_neg();
+    let kind = match errno {
+        libc::ECANCELED | libc::ECONNRESET | libc::ENOENT => ErrorKind::Cancelled,
+        libc::ENODEV | libc::ESHUTDOWN => ErrorKind::NoDevice,
+        libc::ETIMEDOUT => ErrorKind::Timeout,
+        libc::EPIPE => ErrorKind::Pipe,
+        libc::EACCES | libc::EPERM => ErrorKind::AccessDenied,
+        libc::EBUSY => ErrorKind::Busy,
+        libc::EINVAL => ErrorKind::InvalidParameter,
+        libc::EOPNOTSUPP => ErrorKind::NotSupported,
+        _ => ErrorKind::Io,
+    };
+    UsbError::new(kind)
+}
+
+// Linux UAPI: include/uapi/linux/usbdevice_fs.h. Pointer-valued fields use
+// usize, which has the same size and alignment as a native pointer on the
+// target ABI while keeping this descriptor Send-compatible for queue ownership.
+#[repr(C)]
+#[derive(Debug)]
+struct UsbDevFsUrb {
+    transfer_type: u8,
+    endpoint: u8,
+    status: i32,
+    flags: u32,
+    buffer: usize,
+    buffer_length: i32,
+    actual_length: i32,
+    start_frame: i32,
+    number_of_packets: i32,
+    error_count: i32,
+    signr: u32,
+    usercontext: usize,
+}
+
+const USBDEVFS_URB_TYPE_BULK: u8 = 3;
+const USBDEVFS_URB_TYPE_INTERRUPT: u8 = 1;
+
+/// Returns the native base USBFS URB structure size for the current target.
+#[must_use]
+pub const fn usbfs_urb_abi_size() -> usize {
+    size_of::<UsbDevFsUrb>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        map_urb_status, usbfs_urb_abi_size, UrbQueue, UrbState, USBDEVFS_URB_TYPE_BULK,
+        USBDEVFS_URB_TYPE_INTERRUPT,
+    };
+    use nrusb_core::{EndpointTransferType, ErrorKind};
+
+    #[test]
+    fn allocates_unique_ids_and_prepares_bulk_and_interrupt_urbs() {
+        let mut queue = UrbQueue::new();
+        let bulk = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![0; 32])
+            .unwrap();
+        let interrupt = queue
+            .prepare(0x82, EndpointTransferType::Interrupt, vec![0; 8])
+            .unwrap();
+
+        assert_ne!(bulk, interrupt);
+        assert_eq!(bulk.get(), 1);
+        assert_eq!(interrupt.get(), 2);
+        assert_eq!(queue.state(bulk), Some(UrbState::Prepared));
+        assert_eq!(queue.state(interrupt), Some(UrbState::Prepared));
+        assert_eq!(queue.pending_count(), 2);
+
+        let bulk_urb = queue.transfers.get(&bulk).unwrap();
+        let interrupt_urb = queue.transfers.get(&interrupt).unwrap();
+        assert_eq!(bulk_urb.urb.transfer_type, USBDEVFS_URB_TYPE_BULK);
+        assert_eq!(interrupt_urb.urb.transfer_type, USBDEVFS_URB_TYPE_INTERRUPT);
+        assert_eq!(bulk_urb.urb.buffer_length, 32);
+        assert_eq!(interrupt_urb.urb.buffer_length, 8);
+        assert_eq!(bulk_urb.endpoint, 0x81);
+        assert_eq!(bulk_urb.transfer_type, EndpointTransferType::Bulk);
+    }
+
+    #[test]
+    fn urb_and_buffer_addresses_remain_stable_when_queue_grows() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![0; 64])
+            .unwrap();
+        let urb_address = queue.transfers.get(&id).unwrap().urb.as_ref().get_ref() as *const _;
+        let buffer_address = queue.transfers.get(&id).unwrap().buffer.as_ptr();
+
+        for _ in 0..128 {
+            queue
+                .prepare(0x82, EndpointTransferType::Interrupt, vec![0; 16])
+                .unwrap();
+        }
+
+        let transfer = queue.transfers.get(&id).unwrap();
+        assert_eq!(
+            urb_address,
+            transfer.urb.as_ref().get_ref() as *const _
+        );
+        assert_eq!(buffer_address, transfer.buffer.as_ptr());
+        assert_eq!(transfer.urb.buffer, buffer_address as usize);
+    }
+
+    #[test]
+    fn rejects_invalid_endpoint_and_unsupported_transfer_type() {
+        let mut queue = UrbQueue::new();
+        for endpoint in [0x00, 0x80, 0x91] {
+            assert_eq!(
+                queue
+                    .prepare(endpoint, EndpointTransferType::Bulk, vec![1])
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::InvalidParameter
+            );
+        }
+        assert_eq!(
+            queue
+                .prepare(0x81, EndpointTransferType::Isochronous, vec![1])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotSupported
+        );
+        assert_eq!(queue.pending_count(), 0);
+    }
+
+    #[test]
+    fn submission_and_cancellation_are_nonterminal_state_transitions() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x01, EndpointTransferType::Bulk, vec![1, 2, 3])
+            .unwrap();
+
+        assert_eq!(queue.mark_submitted(id), Ok(()));
+        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+        assert_eq!(queue.request_cancel(id), Ok(()));
+        assert_eq!(queue.state(id), Some(UrbState::CancellationRequested));
+        assert_eq!(queue.pending_count(), 1);
+        assert_eq!(
+            queue.request_cancel(id).unwrap_err().kind(),
+            ErrorKind::Busy
+        );
+    }
+
+    #[test]
+    fn cancellation_does_not_release_buffer_before_reaped_completion() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![7, 8, 9])
+            .unwrap();
+        queue.mark_submitted(id).unwrap();
+        queue.request_cancel(id).unwrap();
+
+        let completion = queue.complete(id, -libc::ECONNRESET, 0).unwrap();
+        assert!(completion.cancellation_requested);
+        assert_eq!(completion.result.unwrap_err().kind(), ErrorKind::Cancelled);
+        assert_eq!(completion.data, vec![7, 8, 9]);
+        assert_eq!(queue.pending_count(), 0);
+    }
+
+    #[test]
+    fn successful_completion_returns_actual_length_and_buffer_once() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![0; 8])
+            .unwrap();
+        queue.mark_submitted(id).unwrap();
+
+        let completion = queue.complete(id, 0, 5).unwrap();
+        assert_eq!(completion.id, id);
+        assert_eq!(completion.actual_length, 5);
+        assert_eq!(completion.result, Ok(5));
+        assert!(!completion.cancellation_requested);
+        assert_eq!(completion.data, vec![0; 8]);
+        assert_eq!(queue.pending_count(), 0);
+        assert_eq!(
+            queue.complete(id, 0, 5).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn rejects_impossible_completion_length_without_releasing_pending_urb() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![0; 4])
+            .unwrap();
+        queue.mark_submitted(id).unwrap();
+
+        assert_eq!(
+            queue.complete(id, 0, 5).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+    }
+
+    #[test]
+    fn maps_native_urb_status_to_portable_errors() {
+        for (status, expected) in [
+            (-libc::ECONNRESET, ErrorKind::Cancelled),
+            (-libc::ENOENT, ErrorKind::Cancelled),
+            (-libc::ESHUTDOWN, ErrorKind::NoDevice),
+            (-libc::ENODEV, ErrorKind::NoDevice),
+            (-libc::ETIMEDOUT, ErrorKind::Timeout),
+            (-libc::EPIPE, ErrorKind::Pipe),
+            (-libc::EACCES, ErrorKind::AccessDenied),
+            (-libc::EBUSY, ErrorKind::Busy),
+            (-libc::EINVAL, ErrorKind::InvalidParameter),
+            (-libc::EOPNOTSUPP, ErrorKind::NotSupported),
+        ] {
+            assert_eq!(map_urb_status(status).kind(), expected);
+        }
+    }
+
+    #[test]
+    fn reports_native_urb_layout_size() {
+        let expected = if usize::BITS == 64 { 56 } else { 44 };
+        assert_eq!(usbfs_urb_abi_size(), expected);
+    }
+}
