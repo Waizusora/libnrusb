@@ -1,12 +1,11 @@
 //! Experimental Linux USBFS device discovery and handle ownership.
 //!
-//! This crate currently implements sysfs-based enumeration and opening of
-//! Linux USB device nodes. It does not yet issue USBFS ioctls or transfers.
-//! The implementation uses only safe Rust and owns each opened file descriptor
-//! through std::fs::File.
+//! This crate implements sysfs-based enumeration, owned USBFS handles, and
+//! synchronous control/configuration/interface operations. Bulk and asynchronous
+//! transfers are not implemented.
 
 #![cfg(target_os = "linux")]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 use std::collections::HashMap;
@@ -15,6 +14,10 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+
+mod usbfs;
+
+pub use usbfs::{ControlRequest, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN, USB_REQUEST_GET_DESCRIPTOR};
 
 use nrusb_core::{
     parse_device_descriptor, BackendId, DeviceId, DeviceInfo, DeviceSpeed, ErrorKind, UsbError,
@@ -150,6 +153,7 @@ impl LinuxUsbfsBackend {
         Ok(LinuxDeviceHandle {
             info: *device,
             _file: file,
+            session: Mutex::new(nrusb_core::SessionState::new()),
         })
     }
 }
@@ -162,6 +166,7 @@ impl LinuxUsbfsBackend {
 pub struct LinuxDeviceHandle {
     info: DeviceInfo,
     _file: File,
+    session: Mutex<nrusb_core::SessionState>,
 }
 
 impl LinuxDeviceHandle {
