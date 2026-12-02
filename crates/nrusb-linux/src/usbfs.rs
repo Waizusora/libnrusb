@@ -190,10 +190,7 @@ impl LinuxDeviceHandle {
     /// observed device or that descriptor data changed unexpectedly.
     pub fn verify_device_descriptor(&self, timeout_ms: u32) -> Result<(), UsbError> {
         let descriptor = self.read_device_descriptor(timeout_ms)?;
-        if descriptor != self.info.descriptor {
-            return Err(UsbError::new(ErrorKind::InvalidData));
-        }
-        Ok(())
+        verify_device_descriptor_match(self.info.descriptor, descriptor)
     }
 
     /// Reads and validates one complete configuration descriptor from the device.
@@ -331,6 +328,17 @@ impl LinuxDeviceHandle {
     }
 }
 
+fn verify_device_descriptor_match(
+    expected: DeviceDescriptor,
+    actual: DeviceDescriptor,
+) -> Result<(), UsbError> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(UsbError::new(ErrorKind::InvalidData))
+    }
+}
+
 fn read_configuration_descriptor_with<F>(
     descriptor_index: u8,
     num_configurations: u8,
@@ -433,8 +441,9 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        map_errno, read_configuration_descriptor_with, ControlRequest, LinuxDeviceHandle,
-        USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
+        map_errno, read_configuration_descriptor_with, verify_device_descriptor_match,
+        ControlRequest, LinuxDeviceHandle, USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE,
+        USB_DIRECTION_IN,
     };
     use nrusb_core::{ErrorKind, SessionState};
     use std::io;
@@ -459,7 +468,10 @@ mod tests {
             calls += 1;
             assert_eq!(request.request_type, USB_DIRECTION_IN);
             assert_eq!(request.request, 6);
-            assert_eq!(request.value, 0x0200);
+            assert_eq!(
+                request.value,
+                u16::from(USB_DESCRIPTOR_CONFIGURATION) << 8
+            );
             assert_eq!(request.index, 0);
             assert_eq!(request.length as usize, output.len());
             if calls == 1 {
@@ -492,6 +504,15 @@ mod tests {
         let result = read_configuration_descriptor_with(0, 1, |_, output| {
             output[..8].copy_from_slice(&CONFIGURATION_STREAM[..8]);
             Ok(8)
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_configuration_total_length_smaller_than_header() {
+        let result = read_configuration_descriptor_with(0, 1, |_, output| {
+            output.copy_from_slice(&[9, 2, 8, 0, 0, 1, 0, 0x80, 50]);
+            Ok(9)
         });
         assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
     }
@@ -536,6 +557,31 @@ mod tests {
             }
         });
         assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn verifies_live_device_descriptor_against_snapshot() {
+        let descriptor = nrusb_core::DeviceDescriptor {
+            vendor_id: 0x1234,
+            product_id: 0x5678,
+            device_version: 0x0100,
+            class_code: 0,
+            subclass_code: 0,
+            protocol_code: 0,
+            num_configurations: 1,
+        };
+        assert!(verify_device_descriptor_match(descriptor, descriptor).is_ok());
+
+        let changed = nrusb_core::DeviceDescriptor {
+            product_id: 0x9999,
+            ..descriptor
+        };
+        assert_eq!(
+            verify_device_descriptor_match(descriptor, changed)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
     }
 
     #[test]
