@@ -884,6 +884,7 @@ mod tests {
             },
             _file: std::fs::File::open("/dev/null").unwrap(),
             session: std::sync::Mutex::new(state),
+            active_endpoints: std::sync::Mutex::new(None),
         }
     }
 
