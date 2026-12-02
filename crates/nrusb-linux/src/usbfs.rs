@@ -878,8 +878,8 @@ mod tests {
 
     #[test]
     fn endpoint_transfer_injects_success_only_after_claim_and_validation() {
-        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
-            .unwrap();
+        let model =
+            nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT).unwrap();
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         let endpoints = super::endpoint_bindings(&model);
@@ -917,8 +917,8 @@ mod tests {
 
     #[test]
     fn endpoint_transfer_does_not_invoke_native_operation_for_invalid_endpoint() {
-        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
-            .unwrap();
+        let model =
+            nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT).unwrap();
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
@@ -941,8 +941,8 @@ mod tests {
 
     #[test]
     fn endpoint_transfer_propagates_native_failure_without_changing_session() {
-        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
-            .unwrap();
+        let model =
+            nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT).unwrap();
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
