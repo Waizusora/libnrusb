@@ -819,7 +819,9 @@ mod tests {
             (libc::ETIMEDOUT, ErrorKind::Timeout),
             (libc::EPIPE, ErrorKind::Pipe),
             (libc::ENODEV, ErrorKind::NoDevice),
+            (libc::ESHUTDOWN, ErrorKind::NoDevice),
             (libc::EACCES, ErrorKind::AccessDenied),
+            (libc::EPERM, ErrorKind::AccessDenied),
             (libc::EBUSY, ErrorKind::Busy),
         ] {
             let mut data = [0_u8; 8];
@@ -933,6 +935,27 @@ mod tests {
         );
         assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidParameter);
         assert!(!called);
+    }
+
+    #[test]
+    fn endpoint_transfer_propagates_native_failure_without_changing_session() {
+        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
+            .unwrap();
+        let mut state = SessionState::new();
+        state.set_configuration(&model).unwrap();
+        state.claim_interface(&model, 0).unwrap();
+        let endpoints = super::endpoint_bindings(&model);
+        let result = endpoint_transfer_with(
+            &state,
+            &endpoints,
+            0,
+            0x81,
+            EndpointTransferType::Bulk,
+            || Err(nrusb_core::UsbError::new(ErrorKind::Timeout)),
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Timeout);
+        assert_eq!(state.active_alternate_setting(0), Some(0));
+        assert_eq!(state.claimed_interface_count(), 1);
     }
 
     #[test]
@@ -1095,6 +1118,7 @@ mod tests {
             (libc::EPIPE, ErrorKind::Pipe),
             (libc::EINVAL, ErrorKind::InvalidParameter),
             (libc::ENOTTY, ErrorKind::NotSupported),
+            (libc::EOPNOTSUPP, ErrorKind::NotSupported),
         ] {
             assert_eq!(
                 map_errno(io::Error::from_raw_os_error(errno)).kind(),
