@@ -68,16 +68,29 @@ cross-platform API.
 
 ## Linux USBFS prototype boundary
 
-The current experimental Linux crate discovers devices through USB sysfs and
-opens the corresponding device node under /dev/bus/usb. Enumeration snapshots
+The experimental `nrusb-linux` crate discovers devices through USB sysfs and
+opens the corresponding device node under `/dev/bus/usb`. Enumeration snapshots
 are scoped to the most recent successful enumeration of that backend instance.
 The opened file descriptor is owned by a non-cloneable handle and is closed by
 RAII when that handle is dropped.
 
-This prototype does not yet issue USBFS ioctls, select configurations, claim
-interfaces, detach kernel drivers, or submit transfers. Opening a device node
-is not proof that every operation is permitted or supported. The backend is
-not yet integrated into the stable public facade.
+Stage 7 adds synchronous `USBDEVFS_CONTROL`, device-descriptor retrieval,
+configuration selection/clearing, interface claim/release, and alternate
+setting selection. A per-handle mutex serializes control requests with session
+transitions. Configuration/interface state is validated on a cloned candidate,
+the ioctl is issued, and local state is committed only after native success.
+A failed ioctl therefore leaves the recorded session state unchanged.
+
+The USBFS claim operation does not detach a kernel driver. A claim conflict is
+returned to the caller. The narrow ioctl module is the only location permitting
+unsafe code; buffers and UAPI structures remain alive for each synchronous
+syscall. Native errno values are translated into portable `ErrorKind` values.
+
+Bulk, interrupt, isochronous, asynchronous URB, hotplug/event handling, explicit
+kernel-driver management, and orderly fallible close are not implemented. The
+backend remains experimental and is not integrated into the stable public
+facade. Real-device permission, claim, disconnect, and descriptor tests remain
+required before hardware conformance can be claimed.
 
 ## Error translation
 
