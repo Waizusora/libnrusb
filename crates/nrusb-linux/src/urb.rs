@@ -271,10 +271,7 @@ impl Default for UrbQueue {
     }
 }
 
-fn validate_endpoint(
-    endpoint: u8,
-    transfer_type: EndpointTransferType,
-) -> Result<(), UsbError> {
+fn validate_endpoint(endpoint: u8, transfer_type: EndpointTransferType) -> Result<(), UsbError> {
     if endpoint & 0x70 != 0 || endpoint & 0x0f == 0 {
         return Err(UsbError::new(ErrorKind::InvalidParameter));
     }
@@ -399,10 +396,7 @@ mod tests {
         }
 
         let transfer = queue.transfers.get(&id).unwrap();
-        assert_eq!(
-            urb_address,
-            transfer.urb.as_ref().get_ref() as *const _
-        );
+        assert_eq!(urb_address, transfer.urb.as_ref().get_ref() as *const _);
         assert_eq!(buffer_address, transfer.buffer.as_ptr());
         assert_eq!(transfer.urb.buffer, buffer_address as usize);
     }
