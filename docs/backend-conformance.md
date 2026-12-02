@@ -49,6 +49,30 @@ requirements.
 | Native configuration/alternate selection fails | Previous session state remains unchanged |
 | Invalid local transition | Rejected before ioctl |
 
+## Stage 8 Linux descriptor retrieval coverage
+
+The Linux backend now retrieves configuration descriptors from the live device
+using the standard two-step GET_DESCRIPTOR sequence: a nine-byte header request
+followed by a request for exactly the advertised wTotalLength. The complete
+stream is parsed as a configuration model before its raw bytes are returned.
+The two control requests are serialized under the per-handle lock.
+
+Automated mock-transfer tests cover configuration index bounds, setup fields,
+short header/body transfers, invalid descriptor type, and malformed interface
+hierarchies. The live device descriptor can also be compared with the original
+sysfs enumeration snapshot. Physical-device consistency and disconnect tests
+remain outstanding.
+
+| Case | Expected result |
+|---|---|
+| Configuration index is outside bNumConfigurations | InvalidParameter; no control request |
+| Configuration header is short or has wrong bLength/type | InvalidData |
+| wTotalLength is smaller than the configuration header | InvalidData |
+| Full descriptor transfer is short | InvalidData |
+| Interface/endpoint hierarchy is malformed | InvalidData |
+| Live device descriptor differs from sysfs snapshot | InvalidData |
+| Complete configuration stream | Validated raw descriptor bytes returned |
+
 ## Required discovery and open cases
 
 | Case | Expected result |
