@@ -17,7 +17,9 @@ use std::sync::Mutex;
 
 mod usbfs;
 
-pub use usbfs::{ControlRequest, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN, USB_REQUEST_GET_DESCRIPTOR};
+pub use usbfs::{
+    ControlRequest, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN, USB_REQUEST_GET_DESCRIPTOR,
+};
 
 use nrusb_core::{
     parse_device_descriptor, BackendId, DeviceId, DeviceInfo, DeviceSpeed, ErrorKind, UsbError,
