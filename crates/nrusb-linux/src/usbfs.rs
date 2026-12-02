@@ -532,7 +532,10 @@ fn usbfs_bulk_transfer(
             Err(io::Error::last_os_error())
         } else {
             usize::try_from(result).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "USBFS returned a negative length")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "USBFS returned a negative length",
+                )
             })
         }
     })
@@ -846,14 +849,13 @@ mod tests {
 
     #[test]
     fn endpoint_transfer_holds_state_and_endpoint_locks_until_completion() {
-        let model = nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT)
-            .unwrap();
+        let model =
+            nrusb_core::parse_configuration_model(&CONFIGURATION_WITH_BULK_ENDPOINT).unwrap();
         let mut state = SessionState::new();
         state.set_configuration(&model).unwrap();
         state.claim_interface(&model, 0).unwrap();
         let session = std::sync::Mutex::new(state);
-        let active_endpoints =
-            std::sync::Mutex::new(Some(super::endpoint_bindings(&model)));
+        let active_endpoints = std::sync::Mutex::new(Some(super::endpoint_bindings(&model)));
 
         let transferred = endpoint_transfer_locked(
             &session,
@@ -963,17 +965,11 @@ mod tests {
         let mut state = SessionState::new();
         state.disconnect().unwrap();
         let mut called = false;
-        let result = endpoint_transfer_with(
-            &state,
-            &[],
-            0,
-            0x81,
-            EndpointTransferType::Bulk,
-            || {
+        let result =
+            endpoint_transfer_with(&state, &[], 0, 0x81, EndpointTransferType::Bulk, || {
                 called = true;
                 Ok(0)
-            },
-        );
+            });
         assert_eq!(result.unwrap_err().kind(), ErrorKind::NoDevice);
         assert!(!called);
     }
