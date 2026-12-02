@@ -477,6 +477,36 @@ fn usbfs_bulk_transfer(
     data: &mut [u8],
     timeout_ms: u32,
 ) -> Result<usize, UsbError> {
+    usbfs_bulk_transfer_with(endpoint_address, data, timeout_ms, |transfer| {
+        // SAFETY: the fd is owned by the live handle. The repr(C) transfer
+        // structure matches the USBFS UAPI, and its data pointer remains valid
+        // for the complete synchronous ioctl.
+        let result = unsafe {
+            libc::ioctl(
+                fd,
+                USBDEVFS_BULK,
+                (transfer as *mut UsbDevFsBulkTransfer).cast::<libc::c_void>(),
+            )
+        };
+        if result < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            usize::try_from(result).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "USBFS returned a negative length")
+            })
+        }
+    })
+}
+
+fn usbfs_bulk_transfer_with<F>(
+    endpoint_address: u8,
+    data: &mut [u8],
+    timeout_ms: u32,
+    ioctl: F,
+) -> Result<usize, UsbError>
+where
+    F: FnOnce(&mut UsbDevFsBulkTransfer) -> io::Result<usize>,
+{
     let length = libc::c_uint::try_from(data.len())
         .map_err(|_| UsbError::new(ErrorKind::InvalidParameter))?;
     let mut transfer = UsbDevFsBulkTransfer {
@@ -489,17 +519,11 @@ fn usbfs_bulk_transfer(
             data.as_mut_ptr().cast()
         },
     };
-    // SAFETY: the fd is owned by the live handle. The repr(C) transfer
-    // structure matches the USBFS UAPI, and data remains exclusively borrowed
-    // for the complete synchronous ioctl.
-    let result = unsafe {
-        libc::ioctl(
-            fd,
-            USBDEVFS_BULK,
-            (&mut transfer as *mut UsbDevFsBulkTransfer).cast::<libc::c_void>(),
-        )
-    };
-    ioctl_result(result, data.len())
+    let transferred = ioctl(&mut transfer).map_err(map_errno)?;
+    if transferred > data.len() {
+        return Err(UsbError::new(ErrorKind::InvalidData));
+    }
+    Ok(transferred)
 }
 
 fn verify_device_descriptor_match(
@@ -612,8 +636,9 @@ fn map_errno(error: io::Error) -> UsbError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ioctl_result, map_errno, read_configuration_descriptor_with, validate_endpoint,
-        verify_device_descriptor_match, ActiveEndpoint, ControlRequest, LinuxDeviceHandle,
+        ioctl_result, map_errno, read_configuration_descriptor_with, usbfs_bulk_transfer_with,
+        validate_endpoint, verify_device_descriptor_match, ActiveEndpoint, ControlRequest,
+        LinuxDeviceHandle,
         USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
     };
     use nrusb_core::{EndpointTransferType, ErrorKind, SessionState};
@@ -710,6 +735,67 @@ mod tests {
             ioctl_result(65, 64).unwrap_err().kind(),
             ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn injected_bulk_ioctl_receives_uapi_fields_and_returns_short_count() {
+        let mut data = [0_u8; 16];
+        let transferred = usbfs_bulk_transfer_with(0x81, &mut data, 250, |request| {
+            assert_eq!(request.endpoint, 0x81);
+            assert_eq!(request.length, 16);
+            assert_eq!(request.timeout, 250);
+            assert!(!request.data.is_null());
+            // SAFETY: the transfer helper points to the exclusively borrowed
+            // test buffer for the duration of this injected synchronous call.
+            unsafe {
+                std::ptr::copy_nonoverlapping([1_u8, 2, 3, 4].as_ptr(), request.data.cast(), 4);
+            }
+            Ok(4)
+        })
+        .unwrap();
+
+        assert_eq!(transferred, 4);
+        assert_eq!(&data[..4], &[1, 2, 3, 4]);
+        assert_eq!(&data[4..], &[0; 12]);
+    }
+
+    #[test]
+    fn injected_bulk_ioctl_accepts_zero_length_buffer() {
+        let mut data = [];
+        let transferred = usbfs_bulk_transfer_with(0x02, &mut data, 0, |request| {
+            assert_eq!(request.endpoint, 0x02);
+            assert_eq!(request.length, 0);
+            assert_eq!(request.timeout, 0);
+            assert!(request.data.is_null());
+            Ok(0)
+        })
+        .unwrap();
+        assert_eq!(transferred, 0);
+    }
+
+    #[test]
+    fn injected_bulk_ioctl_maps_timeout_stall_and_disconnect() {
+        for (errno, expected) in [
+            (libc::ETIMEDOUT, ErrorKind::Timeout),
+            (libc::EPIPE, ErrorKind::Pipe),
+            (libc::ENODEV, ErrorKind::NoDevice),
+            (libc::EACCES, ErrorKind::AccessDenied),
+            (libc::EBUSY, ErrorKind::Busy),
+        ] {
+            let mut data = [0_u8; 8];
+            let error = usbfs_bulk_transfer_with(0x81, &mut data, 100, |_| {
+                Err(io::Error::from_raw_os_error(errno))
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), expected, "errno {errno}");
+        }
+    }
+
+    #[test]
+    fn injected_bulk_ioctl_rejects_impossible_completion_length() {
+        let mut data = [0_u8; 8];
+        let error = usbfs_bulk_transfer_with(0x81, &mut data, 100, |_| Ok(9)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
     }
 
     #[test]
