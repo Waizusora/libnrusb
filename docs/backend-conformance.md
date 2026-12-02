@@ -181,6 +181,38 @@ control flow only, not host-controller recovery or physical-device behavior.
 | Transfer stalls with EPIPE | Pipe; no automatic retry |
 | Explicit clear halt then caller retries | Retry is a new caller-controlled operation |
 
+## Stage 12 asynchronous URB ownership foundation
+
+The experimental `nrusb-linux::urb` module now defines the native base URB
+layout and an owned queue for bulk and interrupt requests. Each prepared
+request owns a separately allocated URB descriptor and data buffer. Both
+addresses remain stable while the queue grows or the owner moves between hash
+map buckets. The queue models Prepared → Submitted → CancellationRequested →
+reaped completion. Cancellation is nonterminal: buffers are retained until
+reaping. A completion removes its entry exactly once, including malformed
+completion lengths after native ownership has returned.
+
+Automated tests cover bulk/interrupt UAPI type selection, pointer stability,
+endpoint/type validation, ID uniqueness, legal and illegal lifecycle changes,
+cancellation lifetime, single terminal completion, impossible actual lengths,
+native status mapping, and 32-/64-bit base-URB layout sizes.
+
+This stage is an ownership/state-machine foundation only. It does not issue
+SUBMITURB, DISCARDURB, REAPURB, or REAPURBNDELAY ioctls, and does not yet claim
+asynchronous transfer support or hardware conformance.
+
+| Case | Expected result |
+|---|---|
+| Prepare bulk or interrupt URB | Owned stable URB and buffer allocated |
+| Prepare control/isochronous URB | NotSupported |
+| Invalid endpoint address or oversized buffer | Rejected before queue insertion |
+| Submit transition from Prepared | State becomes Submitted |
+| Duplicate submit or cancellation transition | Busy |
+| Cancellation requested | Buffer remains owned until reap |
+| Reaped completion | Entry retired exactly once |
+| Malformed reaped actual length | Entry retired and InvalidData returned |
+| Native negative status | Translated to portable ErrorKind |
+
 ## Remaining transfer cases
 
 Isochronous and asynchronous transfer APIs are not implemented yet. Before
