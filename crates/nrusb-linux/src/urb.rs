@@ -246,17 +246,17 @@ impl UrbQueue {
     }
 
     /// Calls USBDEVFS_SUBMITURB for a prepared transfer.
-    pub fn submit(&mut self, fd: RawFd, id: UrbId) -> Result<(), UsbError> {
+    pub(crate) fn submit(&mut self, fd: RawFd, id: UrbId) -> Result<(), UsbError> {
         self.submit_with(id, |pointer| ioctl_submit(fd, pointer))
     }
 
     /// Calls USBDEVFS_DISCARDURB for a submitted transfer.
-    pub fn cancel(&mut self, fd: RawFd, id: UrbId) -> Result<(), UsbError> {
+    pub(crate) fn cancel(&mut self, fd: RawFd, id: UrbId) -> Result<(), UsbError> {
         self.cancel_with(id, |pointer| ioctl_discard(fd, pointer))
     }
 
     /// Calls USBDEVFS_REAPURBNDELAY and returns one completion, if available.
-    pub fn reap_nonblocking(&mut self, fd: RawFd) -> Result<Option<UrbCompletion>, UsbError> {
+    pub(crate) fn reap_nonblocking(&mut self, fd: RawFd) -> Result<Option<UrbCompletion>, UsbError> {
         self.reap_with(|| ioctl_reap_nonblocking(fd))
     }
 
