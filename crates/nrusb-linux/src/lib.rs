@@ -2,7 +2,7 @@
 //!
 //! This crate implements sysfs-based enumeration, owned USBFS handles, and
 //! synchronous control, bulk, interrupt, configuration, and interface operations.
-//! Isochronous and asynchronous transfers are not implemented.
+//! Isochronous transfers and native asynchronous URB submission are not implemented.
 
 #![cfg(target_os = "linux")]
 #![deny(unsafe_code)]
@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 mod usbfs;
+pub mod urb;
+
+pub use urb::{usbfs_urb_abi_size, UrbCompletion, UrbId, UrbQueue, UrbRequestInfo, UrbState};
 
 pub use usbfs::{
     ControlRequest, USB_DESCRIPTOR_CONFIGURATION, USB_DESCRIPTOR_DEVICE, USB_DIRECTION_IN,
