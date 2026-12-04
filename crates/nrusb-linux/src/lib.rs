@@ -204,7 +204,6 @@ impl LinuxDeviceHandle {
     pub fn metadata(&self) -> io::Result<fs::Metadata> {
         self._file.metadata()
     }
-
 }
 
 fn next_device_token() -> Result<u64, UsbError> {
