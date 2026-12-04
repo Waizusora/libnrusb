@@ -170,6 +170,20 @@ impl UrbQueue {
         Ok(id)
     }
 
+    /// Discards a prepared transfer without issuing a native ioctl.
+    /// Submitted or cancellation-pending transfers cannot be discarded.
+    pub fn discard_prepared(&mut self, id: UrbId) -> Result<(), UsbError> {
+        let transfer = self
+            .transfers
+            .get(&id)
+            .ok_or_else(|| UsbError::new(ErrorKind::NotFound))?;
+        if transfer.state != UrbState::Prepared {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        self.remove_transfer(id);
+        Ok(())
+    }
+
     /// Submits a prepared URB through an injectable native-call boundary.
     /// The queue commits Submitted only after the syscall callback succeeds.
     /// On failure, the never-submitted entry is removed and its memory released.
@@ -729,6 +743,20 @@ mod tests {
             .unwrap();
         assert_ne!(seen, 0);
         assert_eq!(queue.state(id), Some(UrbState::Submitted));
+    }
+
+    #[test]
+    fn prepared_transfer_can_be_discarded_but_submitted_transfer_cannot() {
+        let mut queue = UrbQueue::new();
+        let prepared = queue.prepare(0x81, EndpointTransferType::Bulk, vec![1, 2]).unwrap();
+        queue.discard_prepared(prepared).unwrap();
+        assert_eq!(queue.state(prepared), None);
+        assert_eq!(queue.pending_count(), 0);
+
+        let submitted = queue.prepare(0x81, EndpointTransferType::Bulk, vec![3, 4]).unwrap();
+        queue.mark_submitted(submitted).unwrap();
+        assert_eq!(queue.discard_prepared(submitted).unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(queue.pending_count(), 1);
     }
 
     #[test]
