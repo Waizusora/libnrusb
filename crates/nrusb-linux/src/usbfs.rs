@@ -14,7 +14,7 @@ use nrusb_core::{
     EndpointTransferType, ErrorKind, SessionPhase, UsbError, DEVICE_DESCRIPTOR_LENGTH,
 };
 
-use super::{ActiveEndpoint, LinuxDeviceHandle, UrbCompletion, UrbId, UrbQueue};
+use super::{ActiveEndpoint, LinuxDeviceHandle, UrbCompletion, UrbId};
 
 const IOC_NRBITS: u32 = 8;
 const IOC_TYPEBITS: u32 = 8;
@@ -1471,7 +1471,7 @@ mod tests {
                 speed: nrusb_core::DeviceSpeed::Full,
             },
             _file: std::fs::File::open("/dev/null").unwrap(),
-            urb_queue: std::sync::Mutex::new(super::UrbQueue::new()),
+            urb_queue: std::sync::Mutex::new(crate::UrbQueue::new()),
             session: std::sync::Mutex::new(state),
             active_endpoints: std::sync::Mutex::new(None),
         }
