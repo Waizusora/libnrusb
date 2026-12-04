@@ -29,7 +29,7 @@ libnrusb is developed independently in Rust. USB specifications and official ope
 ## Workspace
 
 - `crates/nrusb-core`: backend-independent foundational types.
-- `crates/nrusb-linux`: experimental Linux USBFS discovery, owned device-node handles, synchronous control transfers, device-descriptor retrieval and verification, full configuration-descriptor retrieval and validation, configuration selection, interface claim/release/alternate-setting operations, and synchronous bulk/interrupt endpoint transfers, and experimental native USBFS asynchronous URB submit/cancel/nonblocking-reap primitives. Device-handle async API integration and isochronous transfers are not implemented.
+- `crates/nrusb-linux`: experimental Linux USBFS discovery, owned device-node handles, synchronous control transfers, device-descriptor retrieval and verification, full configuration-descriptor retrieval and validation, configuration selection, interface claim/release/alternate-setting operations, synchronous bulk/interrupt endpoint transfers, and device-handle-integrated asynchronous bulk/interrupt URBs with prepare, submit, prepared-discard, cancel, and nonblocking reap operations. Isochronous transfers and hardware validation remain outstanding.
 - `crates/nrusb`: public facade crate.
 
 Additional crates and backends will be introduced as their boundaries are validated during the staged implementation.
