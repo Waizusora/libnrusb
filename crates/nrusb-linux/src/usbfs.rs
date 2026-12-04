@@ -137,11 +137,7 @@ impl LinuxDeviceHandle {
     /// The endpoint address and transfer type must match the currently active
     /// alternate setting. Configuration and interface state changes are
     /// rejected while any prepared or submitted transfer remains queued.
-    pub fn submit_async_transfer(
-        &self,
-        interface_number: u8,
-        id: UrbId,
-    ) -> Result<(), UsbError> {
+    pub fn submit_async_transfer(&self, interface_number: u8, id: UrbId) -> Result<(), UsbError> {
         let state = self
             .session
             .lock()
@@ -530,10 +526,7 @@ fn is_configuration_transition_request(request: ControlRequest) -> bool {
     let standard = request_type & 0x60 == 0;
     let device_or_interface = matches!(request_type & 0x1f, 0 | 1);
     let output = request_type & 0x80 == 0;
-    standard
-        && output
-        && device_or_interface
-        && matches!(request.request, 9 | 11)
+    standard && output && device_or_interface && matches!(request.request, 9 | 11)
 }
 
 fn endpoint_bindings(model: &ConfigurationModel<'_>) -> Vec<ActiveEndpoint> {
@@ -1504,18 +1497,18 @@ mod tests {
 
     #[test]
     fn recognizes_standard_configuration_and_interface_transition_requests() {
-        assert!(super::is_configuration_transition_request(ControlRequest::new(
-            0x00, 9, 1, 0, 0,
-        )));
-        assert!(super::is_configuration_transition_request(ControlRequest::new(
-            0x01, 11, 0, 0, 0,
-        )));
-        assert!(!super::is_configuration_transition_request(ControlRequest::new(
-            0x21, 9, 1, 0, 0,
-        )));
-        assert!(!super::is_configuration_transition_request(ControlRequest::new(
-            0x80, 9, 1, 0, 0,
-        )));
+        assert!(super::is_configuration_transition_request(
+            ControlRequest::new(0x00, 9, 1, 0, 0,)
+        ));
+        assert!(super::is_configuration_transition_request(
+            ControlRequest::new(0x01, 11, 0, 0, 0,)
+        ));
+        assert!(!super::is_configuration_transition_request(
+            ControlRequest::new(0x21, 9, 1, 0, 0,)
+        ));
+        assert!(!super::is_configuration_transition_request(
+            ControlRequest::new(0x80, 9, 1, 0, 0,)
+        ));
     }
 
     #[test]
