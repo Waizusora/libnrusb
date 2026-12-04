@@ -220,9 +220,18 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        if is_configuration_transition_request(request) {
-            self.ensure_no_pending_urbs()?;
-        }
+        let _queue = if is_configuration_transition_request(request) {
+            let queue = self
+                .urb_queue
+                .lock()
+                .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+            if queue.pending_count() != 0 {
+                return Err(UsbError::new(ErrorKind::Busy));
+            }
+            Some(queue)
+        } else {
+            None
+        };
         self.control_transfer_locked(request, data, timeout_ms)
     }
 
@@ -320,14 +329,20 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        self.ensure_no_pending_urbs()?;
-        let mut candidate = state.clone();
-        candidate.set_configuration(model)?;
-        let endpoints = endpoint_bindings(model);
         let mut active_endpoints = self
             .active_endpoints
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if queue.pending_count() != 0 {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        let mut candidate = state.clone();
+        candidate.set_configuration(model)?;
+        let endpoints = endpoint_bindings(model);
         let mut value = libc::c_uint::from(model.descriptor.configuration_value);
         ioctl_with_pointer(
             self._file.as_raw_fd(),
@@ -345,13 +360,19 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        self.ensure_no_pending_urbs()?;
-        let mut candidate = state.clone();
-        candidate.clear_configuration()?;
         let mut active_endpoints = self
             .active_endpoints
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if queue.pending_count() != 0 {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
+        let mut candidate = state.clone();
+        candidate.clear_configuration()?;
         let mut value: libc::c_uint = 0;
         ioctl_with_pointer(
             self._file.as_raw_fd(),
@@ -373,7 +394,13 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        self.ensure_no_pending_urbs()?;
+        let _queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if _queue.pending_count() != 0 {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
         let mut candidate = state.clone();
         candidate.claim_interface(model, interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
@@ -393,7 +420,13 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        self.ensure_no_pending_urbs()?;
+        let _queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if _queue.pending_count() != 0 {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
         let mut candidate = state.clone();
         candidate.set_alternate_setting(model, interface_number, alternate_setting)?;
         let mut setting = UsbDevFsSetInterface {
@@ -411,7 +444,13 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        self.ensure_no_pending_urbs()?;
+        let _queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if _queue.pending_count() != 0 {
+            return Err(UsbError::new(ErrorKind::Busy));
+        }
         let mut candidate = state.clone();
         candidate.release_interface(interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
