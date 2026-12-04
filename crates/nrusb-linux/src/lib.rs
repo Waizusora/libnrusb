@@ -1,9 +1,9 @@
 //! Experimental Linux USBFS device discovery and handle ownership.
 //!
-//! This crate implements sysfs-based enumeration, owned USBFS handles, and
-//! synchronous control, bulk, interrupt, configuration, and interface operations.
-//! Native USBFS URB submit, cancel, and nonblocking reap primitives are available;
-//! device-handle integration and isochronous transfers remain unimplemented.
+//! This crate implements sysfs-based enumeration, owned USBFS handles, synchronous
+//! control, bulk, interrupt, configuration, and interface operations, plus
+//! device-handle-integrated asynchronous bulk and interrupt USBFS URBs. Isochronous
+//! transfers and physical hardware validation remain outstanding.
 
 #![cfg(target_os = "linux")]
 #![deny(unsafe_code)]
