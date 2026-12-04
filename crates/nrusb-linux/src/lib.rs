@@ -169,6 +169,7 @@ impl LinuxUsbfsBackend {
         Ok(LinuxDeviceHandle {
             info: *device,
             _file: file,
+            urb_queue: Mutex::new(UrbQueue::new()),
             session: Mutex::new(nrusb_core::SessionState::new()),
             active_endpoints: Mutex::new(None),
         })
@@ -183,6 +184,8 @@ impl LinuxUsbfsBackend {
 pub struct LinuxDeviceHandle {
     info: DeviceInfo,
     _file: File,
+    // File must be dropped before the queue: usbfs close synchronously kills outstanding URBs.
+    urb_queue: Mutex<UrbQueue>,
     session: Mutex<nrusb_core::SessionState>,
     active_endpoints: Mutex<Option<Vec<ActiveEndpoint>>>,
 }
@@ -200,6 +203,15 @@ impl LinuxDeviceHandle {
     /// does not guarantee that the physical USB device remains connected.
     pub fn metadata(&self) -> io::Result<fs::Metadata> {
         self._file.metadata()
+    }
+
+    pub(crate) fn ensure_no_pending_urbs(&self) -> Result<(), UsbError> {
+        let queue = self.urb_queue.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if queue.pending_count() == 0 {
+            Ok(())
+        } else {
+            Err(UsbError::new(ErrorKind::Busy))
+        }
     }
 }
 
