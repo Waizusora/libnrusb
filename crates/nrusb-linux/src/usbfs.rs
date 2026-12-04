@@ -14,7 +14,7 @@ use nrusb_core::{
     EndpointTransferType, ErrorKind, SessionPhase, UsbError, DEVICE_DESCRIPTOR_LENGTH,
 };
 
-use super::{ActiveEndpoint, LinuxDeviceHandle};
+use super::{ActiveEndpoint, LinuxDeviceHandle, UrbCompletion, UrbId};
 
 const IOC_NRBITS: u32 = 8;
 const IOC_TYPEBITS: u32 = 8;
@@ -114,6 +114,72 @@ impl ControlRequest {
 }
 
 impl LinuxDeviceHandle {
+    /// Prepares an owned asynchronous bulk or interrupt transfer.
+    ///
+    /// The endpoint is checked against the selected configuration when the
+    /// transfer is submitted. The buffer remains owned by the handle queue
+    /// until its completion is reaped or the USBFS file descriptor is closed.
+    pub fn prepare_async_transfer(
+        &self,
+        endpoint_address: u8,
+        transfer_type: EndpointTransferType,
+        buffer: Vec<u8>,
+    ) -> Result<UrbId, UsbError> {
+        validate_endpoint_address(endpoint_address)?;
+        self.urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?
+            .prepare(endpoint_address, transfer_type, buffer)
+    }
+
+    /// Submits a prepared asynchronous transfer on a claimed interface.
+    ///
+    /// The endpoint address and transfer type must match the currently active
+    /// alternate setting. Configuration and interface state changes are
+    /// rejected while any prepared or submitted transfer remains queued.
+    pub fn submit_async_transfer(
+        &self,
+        interface_number: u8,
+        id: UrbId,
+    ) -> Result<(), UsbError> {
+        let state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let endpoints = self.active_endpoints.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let endpoints = endpoints.as_deref().ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
+        let mut queue = self.urb_queue.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let request = queue.request_info(id)?;
+        endpoint_transfer_with(
+            &state,
+            endpoints,
+            interface_number,
+            request.endpoint,
+            request.transfer_type,
+            || queue.submit(self._file.as_raw_fd(), id).map(|()| 0),
+        )?;
+        Ok(())
+    }
+
+    /// Requests cancellation of a submitted transfer.
+    ///
+    /// Cancellation is not completion: the caller must continue reaping until
+    /// the URB is returned. A failed discard does not release its buffer.
+    pub fn cancel_async_transfer(&self, id: UrbId) -> Result<(), UsbError> {
+        self.urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?
+            .cancel(self._file.as_raw_fd(), id)
+    }
+
+    /// Reaps one asynchronous completion without blocking.
+    ///
+    /// Returns None when no completion is ready. A returned completion owns
+    /// the transfer buffer and is the only successful terminal retirement.
+    pub fn reap_async_transfer(&self) -> Result<Option<UrbCompletion>, UsbError> {
+        self.urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?
+            .reap_nonblocking(self._file.as_raw_fd())
+    }
+
     /// Executes a synchronous USB control transfer.
     ///
     /// The buffer length must equal wLength. For IN requests, returned bytes
@@ -233,6 +299,7 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        self.ensure_no_pending_urbs()?;
         let mut candidate = state.clone();
         candidate.set_configuration(model)?;
         let endpoints = endpoint_bindings(model);
@@ -257,6 +324,7 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        self.ensure_no_pending_urbs()?;
         let mut candidate = state.clone();
         candidate.clear_configuration()?;
         let mut active_endpoints = self
@@ -284,6 +352,7 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        self.ensure_no_pending_urbs()?;
         let mut candidate = state.clone();
         candidate.claim_interface(model, interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
@@ -303,6 +372,7 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        self.ensure_no_pending_urbs()?;
         let mut candidate = state.clone();
         candidate.set_alternate_setting(model, interface_number, alternate_setting)?;
         let mut setting = UsbDevFsSetInterface {
@@ -320,6 +390,7 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        self.ensure_no_pending_urbs()?;
         let mut candidate = state.clone();
         candidate.release_interface(interface_number)?;
         let mut number = libc::c_uint::from(interface_number);
