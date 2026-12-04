@@ -142,9 +142,17 @@ impl LinuxDeviceHandle {
         interface_number: u8,
         id: UrbId,
     ) -> Result<(), UsbError> {
-        let state = self.session.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        let endpoints = self.active_endpoints.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        let endpoints = endpoints.as_deref().ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
+        let state = self
+            .session
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let endpoints = self
+            .active_endpoints
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let endpoints = endpoints
+            .as_deref()
+            .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
         let mut queue = self.urb_queue.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let request = queue.request_info(id)?;
         endpoint_transfer_with(
@@ -213,6 +221,9 @@ impl LinuxDeviceHandle {
             .session
             .lock()
             .map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        if is_configuration_transition_request(request) {
+            self.ensure_no_pending_urbs()?;
+        }
         self.control_transfer_locked(request, data, timeout_ms)
     }
 
@@ -509,6 +520,17 @@ impl LinuxDeviceHandle {
             .map(|state| state.active_configuration())
             .map_err(|_| UsbError::new(ErrorKind::Backend))
     }
+}
+
+fn is_configuration_transition_request(request: ControlRequest) -> bool {
+    let request_type = request.request_type;
+    let standard = request_type & 0x60 == 0;
+    let device_or_interface = matches!(request_type & 0x1f, 0 | 1);
+    let output = request_type & 0x80 == 0;
+    standard
+        && output
+        && device_or_interface
+        && matches!(request.request, 9 | 11)
 }
 
 fn endpoint_bindings(model: &ConfigurationModel<'_>) -> Vec<ActiveEndpoint> {
@@ -1475,6 +1497,14 @@ mod tests {
             session: std::sync::Mutex::new(state),
             active_endpoints: std::sync::Mutex::new(None),
         }
+    }
+
+    #[test]
+    fn recognizes_standard_configuration_and_interface_transition_requests() {
+        assert!(super::is_configuration_transition_request(ControlRequest::new(0x00, 9, 1, 0, 0)));
+        assert!(super::is_configuration_transition_request(ControlRequest::new(0x01, 11, 0, 0, 0)));
+        assert!(!super::is_configuration_transition_request(ControlRequest::new(0x21, 9, 1, 0, 0)));
+        assert!(!super::is_configuration_transition_request(ControlRequest::new(0x80, 9, 1, 0, 0)));
     }
 
     #[test]
