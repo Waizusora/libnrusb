@@ -1557,12 +1557,12 @@ mod tests {
             .prepare_async_transfer(0x81, EndpointTransferType::Bulk, vec![1, 2, 3])
             .unwrap();
 
-        assert_eq!(
-            handle.ensure_no_pending_urbs().unwrap_err().kind(),
-            ErrorKind::Busy
-        );
+        let queue = handle.urb_queue.lock().unwrap();
+        assert_eq!(queue.pending_count(), 1);
+        drop(queue);
+
         handle.discard_prepared_async_transfer(id).unwrap();
-        assert!(handle.ensure_no_pending_urbs().is_ok());
+        assert_eq!(handle.urb_queue.lock().unwrap().pending_count(), 0);
     }
 
     #[test]
