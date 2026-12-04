@@ -206,7 +206,10 @@ impl LinuxDeviceHandle {
     }
 
     pub(crate) fn ensure_no_pending_urbs(&self) -> Result<(), UsbError> {
-        let queue = self.urb_queue.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         if queue.pending_count() == 0 {
             Ok(())
         } else {
