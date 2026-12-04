@@ -14,7 +14,7 @@ use nrusb_core::{
     EndpointTransferType, ErrorKind, SessionPhase, UsbError, DEVICE_DESCRIPTOR_LENGTH,
 };
 
-use super::{ActiveEndpoint, LinuxDeviceHandle, UrbCompletion, UrbId};
+use super::{ActiveEndpoint, LinuxDeviceHandle, UrbCompletion, UrbId, UrbQueue};
 
 const IOC_NRBITS: u32 = 8;
 const IOC_TYPEBITS: u32 = 8;
