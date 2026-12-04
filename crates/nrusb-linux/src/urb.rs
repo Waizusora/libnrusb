@@ -795,6 +795,90 @@ mod tests {
     }
 
     #[test]
+    fn completions_can_be_reaped_out_of_submission_order_without_crossing_buffers() {
+        let mut queue = UrbQueue::new();
+        let first = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![1, 1, 1, 1])
+            .unwrap();
+        let second = queue
+            .prepare(0x82, EndpointTransferType::Interrupt, vec![2, 2, 2, 2, 2])
+            .unwrap();
+        let third = queue
+            .prepare(0x83, EndpointTransferType::Bulk, vec![3, 3, 3])
+            .unwrap();
+
+        let mut pointers = Vec::new();
+        for id in [first, second, third] {
+            queue.mark_submitted(id).unwrap();
+            pointers.push(
+                queue.transfers.get(&id).unwrap().urb.as_ref().get_ref()
+                    as *const super::UsbDevFsUrb as usize,
+            );
+        }
+
+        for (id, status, actual_length) in [
+            (third, 0, 2),
+            (first, -libc::ETIMEDOUT, 1),
+            (second, 0, 5),
+        ] {
+            let transfer = queue.transfers.get_mut(&id).unwrap();
+            let native = transfer.urb.as_mut().get_mut();
+            native.status = status;
+            native.actual_length = actual_length;
+        }
+
+        let third_completion = queue.reap_with(|| Ok(Some(pointers[2]))).unwrap().unwrap();
+        assert_eq!(third_completion.id, third);
+        assert_eq!(third_completion.data, vec![3, 3, 3]);
+        assert_eq!(third_completion.result, Ok(2));
+
+        let first_completion = queue.reap_with(|| Ok(Some(pointers[0]))).unwrap().unwrap();
+        assert_eq!(first_completion.id, first);
+        assert_eq!(first_completion.data, vec![1, 1, 1, 1]);
+        assert_eq!(
+            first_completion.result.unwrap_err().kind(),
+            ErrorKind::Timeout
+        );
+
+        let second_completion = queue.reap_with(|| Ok(Some(pointers[1]))).unwrap().unwrap();
+        assert_eq!(second_completion.id, second);
+        assert_eq!(second_completion.data, vec![2, 2, 2, 2, 2]);
+        assert_eq!(second_completion.result, Ok(5));
+        assert_eq!(queue.pending_count(), 0);
+    }
+
+    #[test]
+    fn completion_wins_when_cancel_reports_already_completed() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![4, 5, 6])
+            .unwrap();
+        queue.mark_submitted(id).unwrap();
+
+        assert_eq!(
+            queue
+                .cancel_with(id, |_| Err(std::io::Error::from_raw_os_error(libc::ENOENT)))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(queue.state(id), Some(UrbState::Submitted));
+
+        let pointer = queue.transfers.get(&id).unwrap().urb.as_ref().get_ref()
+            as *const super::UsbDevFsUrb as usize;
+        let native = queue.transfers.get_mut(&id).unwrap().urb.as_mut().get_mut();
+        native.status = 0;
+        native.actual_length = 3;
+
+        let completion = queue.reap_with(|| Ok(Some(pointer))).unwrap().unwrap();
+        assert_eq!(completion.id, id);
+        assert_eq!(completion.result, Ok(3));
+        assert!(!completion.cancellation_requested);
+        assert_eq!(completion.data, vec![4, 5, 6]);
+        assert_eq!(queue.pending_count(), 0);
+    }
+
+    #[test]
     fn reaping_valid_owned_pointer_returns_completion_once() {
         let mut queue = UrbQueue::new();
         let id = queue
