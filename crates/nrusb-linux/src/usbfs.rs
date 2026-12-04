@@ -158,6 +158,17 @@ impl LinuxDeviceHandle {
         Ok(())
     }
 
+    /// Discards a transfer that has not yet been submitted.
+    ///
+    /// This is the terminal cleanup path for a prepared request that the
+    /// caller decides not to submit.
+    pub fn discard_prepared_async_transfer(&self, id: UrbId) -> Result<(), UsbError> {
+        self.urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?
+            .discard_prepared(id)
+    }
+
     /// Requests cancellation of a submitted transfer.
     ///
     /// Cancellation is not completion: the caller must continue reaping until
@@ -1460,6 +1471,7 @@ mod tests {
                 speed: nrusb_core::DeviceSpeed::Full,
             },
             _file: std::fs::File::open("/dev/null").unwrap(),
+            urb_queue: std::sync::Mutex::new(super::UrbQueue::new()),
             session: std::sync::Mutex::new(state),
             active_endpoints: std::sync::Mutex::new(None),
         }
