@@ -153,7 +153,10 @@ impl LinuxDeviceHandle {
         let endpoints = endpoints
             .as_deref()
             .ok_or_else(|| UsbError::new(ErrorKind::InvalidParameter))?;
-        let mut queue = self.urb_queue.lock().map_err(|_| UsbError::new(ErrorKind::Backend))?;
+        let mut queue = self
+            .urb_queue
+            .lock()
+            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
         let request = queue.request_info(id)?;
         endpoint_transfer_with(
             &state,
