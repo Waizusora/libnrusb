@@ -748,14 +748,21 @@ mod tests {
     #[test]
     fn prepared_transfer_can_be_discarded_but_submitted_transfer_cannot() {
         let mut queue = UrbQueue::new();
-        let prepared = queue.prepare(0x81, EndpointTransferType::Bulk, vec![1, 2]).unwrap();
+        let prepared = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![1, 2])
+            .unwrap();
         queue.discard_prepared(prepared).unwrap();
         assert_eq!(queue.state(prepared), None);
         assert_eq!(queue.pending_count(), 0);
 
-        let submitted = queue.prepare(0x81, EndpointTransferType::Bulk, vec![3, 4]).unwrap();
+        let submitted = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![3, 4])
+            .unwrap();
         queue.mark_submitted(submitted).unwrap();
-        assert_eq!(queue.discard_prepared(submitted).unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(
+            queue.discard_prepared(submitted).unwrap_err().kind(),
+            ErrorKind::Busy
+        );
         assert_eq!(queue.pending_count(), 1);
     }
 
