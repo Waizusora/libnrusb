@@ -1501,10 +1501,18 @@ mod tests {
 
     #[test]
     fn recognizes_standard_configuration_and_interface_transition_requests() {
-        assert!(super::is_configuration_transition_request(ControlRequest::new(0x00, 9, 1, 0, 0)));
-        assert!(super::is_configuration_transition_request(ControlRequest::new(0x01, 11, 0, 0, 0)));
-        assert!(!super::is_configuration_transition_request(ControlRequest::new(0x21, 9, 1, 0, 0)));
-        assert!(!super::is_configuration_transition_request(ControlRequest::new(0x80, 9, 1, 0, 0)));
+        assert!(super::is_configuration_transition_request(ControlRequest::new(
+            0x00, 9, 1, 0, 0,
+        )));
+        assert!(super::is_configuration_transition_request(ControlRequest::new(
+            0x01, 11, 0, 0, 0,
+        )));
+        assert!(!super::is_configuration_transition_request(ControlRequest::new(
+            0x21, 9, 1, 0, 0,
+        )));
+        assert!(!super::is_configuration_transition_request(ControlRequest::new(
+            0x80, 9, 1, 0, 0,
+        )));
     }
 
     #[test]
