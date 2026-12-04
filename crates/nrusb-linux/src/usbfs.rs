@@ -1478,6 +1478,21 @@ mod tests {
     }
 
     #[test]
+    fn prepared_async_transfer_blocks_state_changes_until_discarded() {
+        let handle = test_handle(SessionState::new());
+        let id = handle
+            .prepare_async_transfer(0x81, EndpointTransferType::Bulk, vec![1, 2, 3])
+            .unwrap();
+
+        assert_eq!(
+            handle.ensure_no_pending_urbs().unwrap_err().kind(),
+            ErrorKind::Busy
+        );
+        handle.discard_prepared_async_transfer(id).unwrap();
+        assert!(handle.ensure_no_pending_urbs().is_ok());
+    }
+
+    #[test]
     fn rejects_control_buffer_length_mismatch_before_ioctl() {
         let handle = test_handle(SessionState::new());
         let request = ControlRequest::new(USB_DIRECTION_IN, 6, 0x0100, 0, 2);
