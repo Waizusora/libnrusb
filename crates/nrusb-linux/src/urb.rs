@@ -810,17 +810,13 @@ mod tests {
         let mut pointers = Vec::new();
         for id in [first, second, third] {
             queue.mark_submitted(id).unwrap();
-            pointers.push(
-                queue.transfers.get(&id).unwrap().urb.as_ref().get_ref()
-                    as *const super::UsbDevFsUrb as usize,
-            );
+            pointers.push(queue.transfers.get(&id).unwrap().urb.as_ref().get_ref()
+                as *const super::UsbDevFsUrb as usize);
         }
 
-        for (id, status, actual_length) in [
-            (third, 0, 2),
-            (first, -libc::ETIMEDOUT, 1),
-            (second, 0, 5),
-        ] {
+        for (id, status, actual_length) in
+            [(third, 0, 2), (first, -libc::ETIMEDOUT, 1), (second, 0, 5)]
+        {
             let transfer = queue.transfers.get_mut(&id).unwrap();
             let native = transfer.urb.as_mut().get_mut();
             native.status = status;
