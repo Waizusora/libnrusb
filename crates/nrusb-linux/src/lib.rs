@@ -205,17 +205,6 @@ impl LinuxDeviceHandle {
         self._file.metadata()
     }
 
-    pub(crate) fn ensure_no_pending_urbs(&self) -> Result<(), UsbError> {
-        let queue = self
-            .urb_queue
-            .lock()
-            .map_err(|_| UsbError::new(ErrorKind::Backend))?;
-        if queue.pending_count() == 0 {
-            Ok(())
-        } else {
-            Err(UsbError::new(ErrorKind::Busy))
-        }
-    }
 }
 
 fn next_device_token() -> Result<u64, UsbError> {
