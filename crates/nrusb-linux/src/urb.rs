@@ -875,6 +875,80 @@ mod tests {
     }
 
     #[test]
+    fn successful_completion_remains_authoritative_after_cancel_request() {
+        let mut queue = UrbQueue::new();
+        let id = queue
+            .prepare(0x81, EndpointTransferType::Bulk, vec![4, 5, 6, 7])
+            .unwrap();
+        queue.mark_submitted(id).unwrap();
+        queue.request_cancel(id).unwrap();
+
+        let completion = queue.complete(id, 0, 3).unwrap();
+        assert!(completion.cancellation_requested);
+        assert_eq!(completion.result, Ok(3));
+        assert_eq!(completion.actual_length, 3);
+        assert_eq!(completion.data, vec![4, 5, 6, 7]);
+        assert_eq!(queue.pending_count(), 0);
+    }
+
+    #[test]
+    fn stress_reaps_many_inflight_transfers_without_crossing_ownership() {
+        let mut queue = UrbQueue::new();
+        let mut submitted = Vec::new();
+
+        for index in 0..128usize {
+            let length = 8 + index % 17;
+            let byte = index as u8;
+            let id = queue
+                .prepare(
+                    if index % 2 == 0 { 0x81 } else { 0x82 },
+                    if index % 2 == 0 {
+                        EndpointTransferType::Bulk
+                    } else {
+                        EndpointTransferType::Interrupt
+                    },
+                    vec![byte; length],
+                )
+                .unwrap();
+            queue.mark_submitted(id).unwrap();
+            let cancellation_requested = index % 3 == 0;
+            if cancellation_requested {
+                queue.request_cancel(id).unwrap();
+            }
+
+            let pointer = queue.transfers.get(&id).unwrap().urb.as_ref().get_ref()
+                as *const super::UsbDevFsUrb as usize;
+            let transfer = queue.transfers.get_mut(&id).unwrap();
+            let native = transfer.urb.as_mut().get_mut();
+            native.status = if index % 11 == 0 {
+                -libc::ETIMEDOUT
+            } else {
+                0
+            };
+            native.actual_length = (length - 1) as i32;
+            submitted.push((id, pointer, byte, length, cancellation_requested));
+        }
+
+        assert_eq!(queue.pending_count(), 128);
+        submitted.reverse();
+
+        for (id, pointer, byte, length, cancellation_requested) in submitted {
+            let completion = queue.reap_with(|| Ok(Some(pointer))).unwrap().unwrap();
+            assert_eq!(completion.id, id);
+            assert_eq!(completion.data, vec![byte; length]);
+            assert_eq!(completion.actual_length, length - 1);
+            assert_eq!(completion.cancellation_requested, cancellation_requested);
+            if id.get() % 11 == 1 {
+                assert_eq!(completion.result.unwrap_err().kind(), ErrorKind::Timeout);
+            } else {
+                assert_eq!(completion.result, Ok(length - 1));
+            }
+        }
+
+        assert_eq!(queue.pending_count(), 0);
+    }
+
+    #[test]
     fn reaping_valid_owned_pointer_returns_completion_once() {
         let mut queue = UrbQueue::new();
         let id = queue
