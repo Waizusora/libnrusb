@@ -920,11 +920,7 @@ mod tests {
                 as *const super::UsbDevFsUrb as usize;
             let transfer = queue.transfers.get_mut(&id).unwrap();
             let native = transfer.urb.as_mut().get_mut();
-            native.status = if index % 11 == 0 {
-                -libc::ETIMEDOUT
-            } else {
-                0
-            };
+            native.status = if index % 11 == 0 { -libc::ETIMEDOUT } else { 0 };
             native.actual_length = (length - 1) as i32;
             submitted.push((id, pointer, byte, length, cancellation_requested));
         }
